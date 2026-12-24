@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd agent for one user; @BIN@ is replaced by install.sh. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.portforge.agent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@BIN@</string>
+        <string>--quiet</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- Started again after a crash, but not after a clean shutdown. -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ExitTimeOut</key>
+    <integer>150</integer>
+    <!-- The database survives a crash of PortForge and is taken over again. -->
+    <key>AbandonProcessGroup</key>
+    <true/>
+</dict>
+</plist>

@@ -1,0 +1,23 @@
+# systemd user unit. @BIN@ is replaced while installing or packaging.
+#
+#   systemctl --user enable --now portforge
+#
+# To keep it running while you are signed out: loginctl enable-linger
+[Unit]
+Description=PortForge local web development stack
+Documentation=file:///usr/share/doc/portforge/README.md
+After=network.target
+
+[Service]
+ExecStart="@BIN@" --quiet
+Restart=on-failure
+RestartSec=5
+# SIGTERM shuts everything down in order, the database last.
+TimeoutStopSec=150
+# Only the main process is signalled. If it ever crashes, the database keeps
+# running and is taken over again after the restart instead of being killed.
+KillMode=process
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

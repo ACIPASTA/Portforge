@@ -1,0 +1,45 @@
+# Build output
+/build*/
+/cmake-build-*/
+/out/
+/dist/
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+*.pdb
+*.ilk
+compile_commands.json
+
+# Runtime state: may contain credentials, databases and logs
+/home/
+/data/
+/logs/
+/run/
+/backups/
+/runtimes/
+secrets.ini
+control.token
+*.pem
+*.key
+*.crt
+*.pid
+*.sql
+*.log
+config/*.ini
+!config/*.ini.example
+
+# Local environment
+.env
+.env.*
+.claude/
+.vscode/
+.idea/
+.vs/
+*.user
+.DS_Store
+Thumbs.db
+desktop.ini
+__pycache__/

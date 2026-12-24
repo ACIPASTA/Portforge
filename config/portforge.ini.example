@@ -1,0 +1,130 @@
+; PortForge configuration: every setting there is, with its default value.
+;
+; PortForge writes its own config/portforge.ini on the first start; you do not
+; need this file. Copy single lines from it as you need them. Unknown keys and
+; invalid values are rejected, and the last valid configuration stays active.
+;
+; Relative paths start at the PortForge home folder.
+
+[server]
+; local   = only this computer (127.0.0.1)
+; network = other devices too, but only sites with network = on
+mode = local
+; Address used in network mode. 0.0.0.0 means all of them.
+bind = 0.0.0.0
+http_port = 8080
+https = on
+https_port = 8443
+; Requests handled at the same time. 0 = two per processor, at least eight.
+workers = 0
+; Largest upload in megabytes. PHP has its own limits in config/php.ini.
+max_body_mb = 64
+; Seconds a script may take before it is stopped and the client gets a 504.
+request_timeout = 60
+; Site that answers host names no other site claims. Empty: they are refused.
+default_site =
+
+[admin]
+; Anything but 127.0.0.1 needs a password (set it in the panel) and is only
+; reachable over HTTPS from addresses inside your own network.
+bind = 127.0.0.1
+port = 8088
+; password_hash is written by the panel. Never put a plain password here.
+
+[log]
+; debug, info, warn or error
+level = info
+; json or plain
+format = json
+
+[php]
+enabled = on
+; Path to php-cgi. Empty: runtimes/php, then the system's PATH.
+php_cgi =
+; Use a FastCGI server you run yourself, such as php-fpm:
+; 127.0.0.1:9000 or unix:/run/php/php-fpm.sock
+fastcgi =
+; fastcgi keeps processes running, cgi starts one per request
+mode = fastcgi
+workers = 4
+; Requests after which a process is replaced by a fresh one
+max_requests = 500
+; Memory limit per process in megabytes, 0 = none
+memory_mb = 512
+
+[java]
+; Path to java. Empty: runtimes/java, JAVA_HOME, then the system's PATH.
+java =
+; Memory limit per application in megabytes, 0 = none
+memory_mb = 1024
+
+[database]
+; Start the database together with PortForge
+autostart = off
+; Folder of a MariaDB or MySQL installation. Empty: runtimes/mariadb,
+; runtimes/mysql, then the system's PATH.
+dir =
+port = 3306
+; Hours between automatic backups, 0 = off, and how many of them to keep
+backup_hours = 24
+backup_keep = 7
+; Seconds the server may take to shut down. It is never killed.
+stop_timeout = 120
+
+; ---- sites -------------------------------------------------------------
+; One section per site. The part after "site:" is its name.
+
+[site:default]
+domains = localhost
+root = sites/default
+runtime = php
+
+; A PHP application with a front controller, open to the local network
+[site:shop]
+domains = shop.test, *.shop.test
+root = sites/shop/public
+runtime = php
+fallback = /index.php
+network = on
+https = on
+force_https = off
+enabled = on
+
+; Static files with live reload while you edit them
+[site:docs]
+domains = docs.test
+root = sites/docs
+runtime = static
+index = index.html
+listing = on
+livereload = on
+
+; A Java application. PortForge picks the port, passes it as PORT and {port},
+; restarts the program when it crashes and forwards requests to it.
+[site:api]
+domains = api.test
+runtime = java
+jar = sites/api/app.jar
+java_args = -Xmx512m
+app_args = --server.port={port}
+health_path = /health
+stop_path =
+enabled = off
+
+; Anything else that already listens on a port, such as a Node.js dev server
+[site:frontend]
+domains = app.test
+runtime = proxy
+upstream = http://127.0.0.1:5173
+enabled = off
+
+; A public domain with your own certificate
+[site:public]
+domains = www.example.com, example.com
+root = sites/public
+runtime = static
+network = on
+force_https = on
+cert = data/certs/example.com.crt
+key = data/certs/example.com.key
+enabled = off

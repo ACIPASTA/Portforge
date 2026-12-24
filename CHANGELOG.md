@@ -1,0 +1,94 @@
+# Changelog / Değişiklik günlüğü
+
+All notable changes are listed here, following
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/). Every version has an English and a
+Turkish part with the same entries; the release notes are generated from them
+(`scripts/generate_release_notes.py`).
+
+Önemli değişiklikler burada listelenir. Her sürümün aynı maddeleri içeren
+İngilizce ve Türkçe bölümleri vardır; sürüm notları bunlardan üretilir.
+
+## [1.0.0] - 2026-12-24
+
+### English
+
+#### Added
+
+- Web server written from scratch in C11: HTTP/1.1 with keep-alive, chunked
+  bodies, ranges, ETags, gzip and HTTPS with automatic certificates for local
+  domains or your own certificates for public ones.
+- PHP through supervised FastCGI processes, one CGI process per request, or an
+  external server such as php-fpm. A crashing script never takes the web server
+  down.
+- Java applications with automatic ports, health checks and clean shutdown, and
+  a proxy for any other development server.
+- Static sites with directory listings, fallback pages for single-page apps and
+  live reload.
+- Supervision of MariaDB or MySQL: clean shutdown, repair after power failures,
+  read-only rescue mode, rebuild from a backup that keeps the damaged data, and
+  scheduled backups.
+- Watchdog with memory and time limits, growing pauses between restarts and a
+  history of crashes with their reports.
+- Port check that names the program that occupies a port and offers a free one.
+- Control panel in English and Turkish with light and dark theme: services,
+  sites, database browser and SQL console, recovery, HTTP inspector, logs,
+  configuration editor and settings.
+- Configuration files that are checked before they are saved, written
+  atomically and rolled back when a service does not start with them.
+- Virtual hosts with wildcards, and a hosts file manager that only touches its
+  own block and saves a copy first.
+- Windows installer with optional download of PHP, MariaDB and Java, portable
+  edition, tray icon and Windows service; packages for Debian and Ubuntu, and
+  archives for Linux and macOS.
+
+#### Security
+
+- Everything listens on 127.0.0.1 until you change it, and every site has its
+  own switch for the network.
+- The panel uses HttpOnly and SameSite sessions, CSRF tokens and host name
+  checks, and refuses to be reachable from the network without a password.
+- Strict request parsing, path resolution and limits protect against request
+  smuggling, header injection, directory traversal and slow clients.
+
+### Türkçe
+
+#### Eklendi
+
+- C11 ile sıfırdan yazılmış web sunucusu: kalıcı bağlantılar, parçalı gövdeler,
+  aralık istekleri, ETag ve gzip destekli HTTP/1.1; yerel alan adları için
+  otomatik, genel alan adları için kendi sertifikalarınızla HTTPS.
+- Gözetim altındaki FastCGI süreçleriyle, istek başına bir CGI süreciyle veya
+  php-fpm gibi harici bir sunucuyla PHP. Çöken bir betik web sunucusunu asla
+  durdurmaz.
+- Otomatik port atama, sağlık denetimi ve düzgün kapatma ile Java uygulamaları;
+  diğer tüm geliştirme sunucuları için vekil sunucu (proxy).
+- Klasör listeleme, tek sayfalı uygulamalar için yedek sayfa ve canlı yenileme
+  destekli statik siteler.
+- MariaDB veya MySQL gözetimi: düzgün kapatma, elektrik kesintisi sonrası onarım,
+  salt okunur kurtarma kipi, hasarlı veriyi saklayarak yedekten yeniden kurma ve
+  zamanlanmış yedekler.
+- Bellek ve süre sınırları, giderek uzayan yeniden başlatma aralıkları ve
+  raporlarıyla birlikte çökme geçmişi tutan gözcü.
+- Portu kullanan programı adıyla gösteren ve boş bir port öneren port denetimi.
+- Açık ve koyu temalı, İngilizce ve Türkçe kontrol paneli: hizmetler, siteler,
+  veritabanı tarayıcısı ve SQL konsolu, kurtarma, HTTP izleyicisi, günlükler,
+  yapılandırma düzenleyicisi ve ayarlar.
+- Kaydedilmeden önce denetlenen, bölünmez biçimde yazılan ve bir hizmet onlarla
+  başlamazsa geri alınan yapılandırma dosyaları.
+- Joker karakterli sanal sunucular ve yalnızca kendi bölümünü değiştiren, önce
+  kopya alan hosts dosyası yöneticisi.
+- PHP, MariaDB ve Java'yı isteğe bağlı indiren Windows kurulum programı,
+  taşınabilir sürüm, bildirim alanı simgesi ve Windows hizmeti; Debian ve Ubuntu
+  paketi ile Linux ve macOS arşivleri.
+
+#### Güvenlik
+
+- Siz değiştirene kadar her şey yalnızca 127.0.0.1 adresini dinler; ağ erişimi
+  her site için ayrı ayrı açılır.
+- Panel HttpOnly ve SameSite oturumları, CSRF belirteçleri ve sunucu adı denetimi
+  kullanır; parola belirlenmeden ağdan erişime açılmaz.
+- Katı istek çözümleme, yol denetimi ve sınırlar; istek kaçakçılığına, başlık
+  enjeksiyonuna, dizin dışına çıkmaya ve yavaş istemcilere karşı korur.
+
+[1.0.0]: ../../releases/tag/v1.0.0

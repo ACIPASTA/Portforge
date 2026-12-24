@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Hygiene and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Secrets, personal data and unsafe functions
+        run: python3 scripts/check_hygiene.py
+      - name: Panel and translations
+        run: python3 scripts/check_panel.py
+      - name: Packaging and release scripts
+        run: python3 tests/scripts_test.py
+      - name: Shell scripts
+        run: |
+          for script in installer/unix/*.sh tests/*.sh; do sh -n "$script"; done
+          shellcheck --severity=warning installer/unix/*.sh tests/*.sh
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows, MSVC
+            os: windows-latest
+            options: -A x64
+          - name: Windows, MinGW GCC
+            os: windows-latest
+            options: -G Ninja -DCMAKE_C_COMPILER=gcc
+          - name: Linux, GCC
+            os: ubuntu-latest
+            options: -DCMAKE_C_COMPILER=gcc
+            install: linux-x64
+          - name: Linux, Clang
+            os: ubuntu-latest
+            options: -DCMAKE_C_COMPILER=clang -DPF_WERROR=ON
+          - name: macOS, Clang
+            os: macos-latest
+            options: -DPF_WERROR=ON
+            install: macos-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install and uninstall
+        if: matrix.install
+        run: sh tests/install_test.sh build ${{ matrix.install }}
+
+  sanitizers:
+    name: ASan and UBSan, ${{ matrix.compiler }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    env:
+      ASAN_OPTIONS: detect_stack_use_after_return=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DPF_SANITIZE=ON -DCMAKE_C_COMPILER=${{ matrix.compiler }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  real-programs:
+    name: Real PHP and MariaDB
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the runtimes the installer offers
+        run: python scripts/fetch_runtimes.py --into runtimes php mariadb
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+      - name: Test
+        run: |
+          $env:PF_TEST_PHP_CGI = "$PWD\runtimes\php\php-cgi.exe"
+          $env:PF_TEST_MARIADB_DIR = (Get-ChildItem runtimes\mariadb -Directory)[0].FullName
+          build\tests\Release\app_test.exe "real:"
