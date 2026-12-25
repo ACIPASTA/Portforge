@@ -116,8 +116,10 @@ static void php_request(pf_sock s)
     pf_buf params = {0}, body = {0}, text = {0}, out = {0}, raw = {0};
     char file[PF_PATH_MAX] = "", mode[32] = "echo";
     static const char end[] = {1, PF_FCGI_END, 0, PF_FCGI_ID, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    static int count;
     int type = 0;
     bool params_done = false;
+    count++;
     while (!params_done) {
         size_t before = params.len;
         raw.len = 0;
@@ -145,6 +147,12 @@ static void php_request(pf_sock s)
     }
     if (strcmp(mode, "crash") == 0) die(139);
     if (strcmp(mode, "hang") == 0) pf_sleep_ms(600000);
+    if (strcmp(mode, "hold") == 0) { /* until somebody puts a file "go" next to the page */
+        char dir[PF_PATH_MAX], go[PF_PATH_MAX];
+        pf_dirname(file, dir, sizeof dir);
+        pf_fmt(go, sizeof go, "%s/go", dir);
+        for (int i = 0; i < 3000 && !pf_exists(go); i++) pf_sleep_ms(10);
+    }
     if (strcmp(mode, "hog") == 0) {
         size_t n = 200u << 20;
         char *hog = malloc(n);
@@ -162,7 +170,7 @@ static void php_request(pf_sock s)
         pf_buf_puts(&raw, strcmp(mode, "missing") == 0 ? "Status: 404 Not Found\r\nX-Fake: yes\r\n\r\n"
                           : strcmp(mode, "inject") == 0 ? "Content-Length: 3\r\nTransfer-Encoding: chunked\r\nX-Ok: 1\r\n\r\n"
                                                         : "Content-Type: text/plain\r\nX-Fake: yes\r\n\r\n");
-    pf_buf_printf(&raw, "pid=%lld\n", (long long)pf_self_pid());
+    pf_buf_printf(&raw, "pid=%lld\nrequest=%d\n", (long long)pf_self_pid(), count);
     pf_buf_put(&raw, text.data, text.len);
     pf_buf_printf(&raw, "\nbody:%llu:", (unsigned long long)body.len);
     pf_buf_put(&raw, body.data, body.len < 2000 ? body.len : 2000);

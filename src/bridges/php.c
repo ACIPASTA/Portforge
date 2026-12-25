@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define MAX_WORKERS 64
+#define MAX_LINE 512 /* as many as the server has threads at most */
 
 typedef struct worker {
     pf_php *php;
@@ -25,7 +26,9 @@ struct pf_php {
     pf_cond released;
     pf_php_opts o;
     worker workers[MAX_WORKERS];
-    int count, waiting;
+    int count;
+    uint64_t line[MAX_LINE], tickets; /* requests waiting for a worker, the oldest first */
+    int waiting;
     bool running;
 };
 
@@ -81,7 +84,7 @@ static int health(void *ctx, int64_t pid)
     /* Look at the listener without connecting: php-cgi handles connections one
      * by one and a probe would briefly occupy it. */
     if (!pf_port_listening(port)) return 0;
-    pf_cond_signal(&p->released); /* someone may be waiting for a worker */
+    pf_cond_broadcast(&p->released); /* someone may be waiting for a worker */
     return 1;
 }
 
@@ -187,15 +190,25 @@ void pf_php_free(pf_php *p)
     free(p);
 }
 
-/* Waits for an idle, healthy worker. */
-static worker *acquire(pf_php *p, int timeout_ms, uint16_t *port)
+/* Waits for an idle, healthy worker. First come, first served: without a line a
+ * request can be overtaken again and again until its time is up. One that had
+ * its turn in vain goes back to the front. */
+static worker *acquire(pf_php *p, int timeout_ms, bool again, uint16_t *port)
 {
     int64_t deadline = pf_now_ms() + timeout_ms;
     worker *found = NULL;
     pf_mutex_lock(&p->lock);
+    if (p->waiting == MAX_LINE) {
+        pf_mutex_unlock(&p->lock);
+        return NULL;
+    }
+    uint64_t me = ++p->tickets;
+    int at = again ? 0 : p->waiting;
+    memmove(&p->line[at + 1], &p->line[at], (size_t)(p->waiting - at) * sizeof p->line[0]);
+    p->line[at] = me;
     p->waiting++;
     while (p->running && !found) {
-        for (int i = 0; i < p->count && !found; i++) {
+        for (int i = 0; p->line[0] == me && i < p->count && !found; i++) {
             worker *w = &p->workers[i];
             if (w->busy || !w->port) continue;
             /* The service lock is never held while ours is requested inside. */
@@ -212,7 +225,11 @@ static worker *acquire(pf_php *p, int timeout_ms, uint16_t *port)
         pf_cond_wait(&p->released, &p->lock, left > 50 ? 50 : (int)left);
     }
     if (found) *port = found->port;
+    for (at = 0; p->line[at] != me; at++) {
+    }
     p->waiting--;
+    memmove(&p->line[at], &p->line[at + 1], (size_t)(p->waiting - at) * sizeof p->line[0]);
+    pf_cond_broadcast(&p->released); /* the next one's turn */
     pf_mutex_unlock(&p->lock);
     return found;
 }
@@ -440,9 +457,10 @@ void pf_php_handle(pf_php *p, pf_conn *c, const pf_request *req, const pf_script
         }
     } else {
         int64_t deadline = pf_now_ms() + (p->o.timeout_ms < 30000 ? p->o.timeout_ms : 30000);
-        for (outcome how = UNREACHED; how == UNREACHED;) {
+        bool again = false;
+        for (outcome how = UNREACHED; how == UNREACHED; again = true) {
             int64_t left = deadline - pf_now_ms();
-            worker *w = left > 0 ? acquire(p, (int)left, &port) : NULL;
+            worker *w = left > 0 ? acquire(p, (int)left, again, &port) : NULL;
             if (!w) {
                 no_worker(c, s);
                 break;

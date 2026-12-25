@@ -21,6 +21,7 @@ static pf_app *g_app;
 static char g_home[PF_PATH_MAX], g_cookie[128], g_csrf[65];
 static char g_php[PF_PATH_MAX] = PF_TEST_FAKES "/php/php-cgi" EXE, g_db_dir[PF_PATH_MAX] = PF_TEST_FAKES "/db";
 static const char *g_php_more = "";
+static int g_php_workers = 2, g_request_s = 2;
 static uint16_t g_http, g_https, g_admin, g_db;
 static reply g_r; /* the last answer */
 
@@ -66,8 +67,8 @@ static const char *get(const char *path)
 static void config(const char *server, const char *sites)
 {
     pf_buf b = {0};
-    pf_buf_printf(&b, "[server]\nhttp_port = %u\nhttps_port = %u\nrequest_timeout = 2\n%s", (unsigned)g_http, (unsigned)g_https, server);
-    pf_buf_printf(&b, "[admin]\nport = %u\n[php]\nphp_cgi = %s\nworkers = 2\n%s", (unsigned)g_admin, g_php, g_php_more);
+    pf_buf_printf(&b, "[server]\nhttp_port = %u\nhttps_port = %u\nrequest_timeout = %d\n%s", (unsigned)g_http, (unsigned)g_https, g_request_s, server);
+    pf_buf_printf(&b, "[admin]\nport = %u\n[php]\nphp_cgi = %s\nworkers = %d\n%s", (unsigned)g_admin, g_php, g_php_workers, g_php_more);
     pf_buf_puts(&b, "[java]\njava = " PF_TEST_FAKES "/java/bin/java" EXE "\n");
     pf_buf_printf(&b, "[database]\ndir = %s\nport = %u\nstop_timeout = 60\n", g_db_dir, (unsigned)g_db);
     pf_buf_printf(&b, "[site:default]\ndomains = localhost\nroot = sites/default\nruntime = php\n%s", sites);
@@ -600,7 +601,9 @@ static void php_recycling(void)
 {
     pf_thread t[4];
     g_php_more = "max_requests = 3\nmemory_mb = 100\n";
+    g_request_s = 30; /* a slow computer may take a while to start new ones */
     prepare("https = off\n", "");
+    g_request_s = 2;
     g_php_more = "";
     put("sites/default/page.php", "<?php // fake: echo");
     put("sites/default/hog.php", "<?php // fake: hog");
@@ -614,6 +617,45 @@ static void php_recycling(void)
     CHECK_INT(page("localhost", "/hog.php"), 502);
     appears("/api/history", "\"event\":\"memory-limit\"", 15000);
     CHECK_INT(page("localhost", "/page.php"), 200);
+    stop();
+}
+
+/* Which request of its PHP process the page was. */
+static void stand_in_line(void *arg)
+{
+    reply r = {0};
+    char num[16] = "";
+    if (web_get(g_http, "localhost", "/hold.php", &r) == 200) {
+        const char *p = strstr(pf_buf_str(&r.body), "request=");
+        if (p) pf_copy_n(num, sizeof num, p + 8, strcspn(p + 8, "\n"));
+    }
+    if (!pf_parse_i64(num, 1, 1000, arg)) *(int64_t *)arg = 0;
+    reply_free(&r);
+}
+
+static void php_order(void)
+{
+    pf_thread t[6];
+    int64_t turn[PF_COUNT(t)] = {0};
+    g_php_workers = 1;
+    g_request_s = 30;
+    prepare("https = off\n", "");
+    g_php_workers = g_request_s = 2;
+    put("sites/default/hold.php", "<?php // fake: hold");
+    if (!start()) return;
+    CHECK_INT(page("localhost", "/"), 200);
+    bool ok = settles("/api/status", "http.busy", "0", 5000);
+    int n = 0;
+    while (ok && n < (int)PF_COUNT(t)) {
+        char busy[16];
+        CHECK(pf_thread_start(&t[n], stand_in_line, &turn[n]));
+        pf_fmt(busy, sizeof busy, "%d", ++n);
+        ok = settles("/api/status", "http.busy", busy, 10000);
+        pf_sleep_ms(50); /* from there to the line it is only a step */
+    }
+    put("sites/default/go", "");
+    for (int i = 0; i < n; i++) pf_thread_join(t[i]);
+    for (int i = 0; i < n; i++) CHECK_INT(turn[i], i + 2);
     stop();
 }
 
@@ -1125,6 +1167,7 @@ const pf_test pf_tests[] = {
     {"php: requests", php_requests},
     {"php: crashes and hangs", php_crashes},
     {"php: recycling and memory limit", php_recycling},
+    {"php: first come, first served", php_order},
     {"java: application", java_app},
     {"database: crash recovery", db_recovery},
     {"database: damaged Aria log", db_damaged_aria},

@@ -240,7 +240,9 @@ class WorkflowSteps(unittest.TestCase):
 
     def test_a_missing_program_is_a_failure(self):
         out = io.BytesIO()
-        self.assertEqual(ci.main(["no-such-program-here"], out), 127)
+        with unittest.mock.patch.dict(os.environ): # or it would show up on the page of the real run
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            self.assertEqual(ci.main(["no-such-program-here"], out), 127)
         self.assertIn(b"::error title=no-such-program-here::error: no-such-program-here cannot be started", out.getvalue())
 
     def test_what_tells_the_reason(self):

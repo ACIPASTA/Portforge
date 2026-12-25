@@ -58,6 +58,7 @@ PortForge starts `php-cgi` processes, each on its own local port, and speaks
 FastCGI with them.
 
 - Each process handles one request at a time. The pool decides who is free.
+  Requests that have to wait are served in the order they came.
 - After `max_requests` a process ends by itself and is replaced; this is not
   counted as a crash.
 - If a process dies before it has received the request, another one gets it. If it

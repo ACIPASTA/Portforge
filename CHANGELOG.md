@@ -18,6 +18,8 @@ Turkish part with the same entries; the release notes are generated from them
 - Windows: PHP also finds its settings when the folder of PortForge contains
   letters outside the system's character set, such as a Cyrillic user name on an
   English Windows. Until now it ran without php.ini and without extensions.
+- Requests that wait for a free PHP process are served in the order they came.
+  On a busy site some were overtaken again and again and ended with error 503.
 
 ### Türkçe
 
@@ -26,6 +28,8 @@ Turkish part with the same entries; the release notes are generated from them
 - Windows: PortForge'un klasör adında sistemin karakter kümesinde olmayan harfler
   varsa (örneğin İngilizce Windows'ta Türkçe "ğ" ya da Kiril harfli bir kullanıcı
   adı) PHP ayarlarını yine bulur. Eskiden php.ini ve eklentiler olmadan çalışıyordu.
+- Boş bir PHP süreci bekleyen istekler geliş sırasıyla yanıtlanır. Eskiden yoğun
+  bir sitede bazıları sürekli geride kalıp 503 hatasıyla sonuçlanabiliyordu.
 
 ## [1.0.1] - 2026-12-25
 
