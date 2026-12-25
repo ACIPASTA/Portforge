@@ -189,10 +189,9 @@ static bool appears(const char *path, const char *text, int timeout_ms)
 static int page_after(const char *host, const char *path, int busy)
 {
     int st = 0;
-    for (int i = 0; i < 100; i++) {
+    for (int64_t deadline = pf_now_ms() + 20000; pf_now_ms() < deadline; pf_sleep_ms(50)) {
         st = web_get(g_http, host, path, &g_r);
         if (st != 503 && st != busy) break;
-        pf_sleep_ms(50);
     }
     return st;
 }
@@ -223,7 +222,7 @@ static bool alive(int64_t pid)
 
 static bool dies(int64_t pid)
 {
-    for (int i = 0; i < 100 && alive(pid); i++) pf_sleep_ms(50);
+    for (int i = 0; i < 300 && alive(pid); i++) pf_sleep_ms(50);
     return !alive(pid);
 }
 
@@ -314,8 +313,8 @@ static void password(void)
     if (!start()) return;
     CHECK_INT(api_post("/api/password", "{\"password\":\"short\"}"), 422);
     CHECK_INT(api_post("/api/password", right), 200);
-    for (int i = 0; i < 60 && call("GET", "/api/session", NULL, NULL) != 200; i++) pf_sleep_ms(50);
-    for (int i = 0; i < 60 && api_get("/api/status") != 401; i++) pf_sleep_ms(50); /* old sessions are gone */
+    for (int i = 0; i < 200 && call("GET", "/api/session", NULL, NULL) != 200; i++) pf_sleep_ms(50);
+    for (int i = 0; i < 200 && api_get("/api/status") != 401; i++) pf_sleep_ms(50); /* old sessions are gone */
     CHECK_INT(call("GET", "/api/session", NULL, NULL), 200);
     CHECK_STR(value("authenticated"), "false");
     CHECK_STR(value("passwordNeeded"), "true");
@@ -571,16 +570,16 @@ static void php_crashes(void)
     CHECK(pf_now_ms() - t < 12000);
     CHECK_INT(page("localhost", "/page.php"), 200);
     CHECK_INT(page("localhost", "/stderr.php"), 200);
-    appears("/api/logs?source=php&level=error", "PHP Fatal error:  Uncaught Error: broken in page.php:3 [/stderr.php]", 3000);
-    appears("/api/history", "\"event\":\"crash\"", 3000);
-    appears("/api/history", "\"event\":\"hang\"", 3000);
+    appears("/api/logs?source=php&level=error", "PHP Fatal error:  Uncaught Error: broken in page.php:3 [/stderr.php]", 15000);
+    appears("/api/history", "\"event\":\"crash\"", 15000);
+    appears("/api/history", "\"event\":\"hang\"", 15000);
     char path[256];
     pf_fmt(path, sizeof path, "/api/crash?name=%s", value("0.report"));
     CHECK_INT(api_get(path), 200);
     CHECK_HAS(value("service"), "php-");
     stop();
     if (!start()) return;
-    appears("/api/history", "\"event\":\"hang\"", 3000); /* a restart forgets nothing */
+    appears("/api/history", "\"event\":\"hang\"", 15000); /* a restart forgets nothing */
     CHECK_INT(api_get(path), 200);
     stop();
 }
@@ -611,7 +610,7 @@ static void php_recycling(void)
     for (size_t i = 0; i < PF_COUNT(t); i++) pf_thread_join(t[i]);
     CHECK_INT(pf_atomic_get(&g_ok), 100);
     CHECK_INT(page("localhost", "/hog.php"), 502);
-    appears("/api/history", "\"event\":\"memory-limit\"", 3000);
+    appears("/api/history", "\"event\":\"memory-limit\"", 15000);
     CHECK_INT(page("localhost", "/page.php"), 200);
     stop();
 }
@@ -632,8 +631,8 @@ static void java_app(void)
     CHECK_INT(web_get(g_http, "app.test", "/crash", &g_r), 502);
     CHECK_INT(page_after("app.test", "/again", 502), 200);
     CHECK_INT(page("localhost", "/"), 200); /* nobody else noticed */
-    appears("/api/logs?source=java", "java.lang.OutOfMemoryError", 3000);
-    appears("/api/history", "\"service\":\"java-app\",\"event\":\"crash\"", 3000);
+    appears("/api/logs?source=java", "java.lang.OutOfMemoryError", 15000);
+    appears("/api/history", "\"service\":\"java-app\",\"event\":\"crash\"", 15000);
     stop();
 }
 
@@ -664,7 +663,7 @@ static void db_recovery(void)
     kill_process(pid);
     for (int i = 0; i < 200 && (db_pid() == pid || db_pid() == 0); i++) pf_sleep_ms(50);
     CHECK(db_up() && db_pid() != pid);
-    appears("/api/history", "\"event\":\"recovered\"", 5000);
+    appears("/api/history", "\"event\":\"recovered\"", 15000);
     CHECK_HAS(pf_buf_str(&g_r.body), "\"event\":\"unclean-shutdown\"");
     api_get("/api/status");
     CHECK_STR(value("database.recovered"), "true");
@@ -691,7 +690,7 @@ static void db_damaged_aria(void)
     db_command("start");
     CHECK(db_up());
     CHECK(!pf_exists(in_home("data/mariadb/aria_log.00000001")) && pf_exists(in_home("data/mariadb/aria_log_control")));
-    appears("/api/history", "\"event\":\"aria-repaired\"", 3000);
+    appears("/api/history", "\"event\":\"aria-repaired\"", 15000);
     stop();
 }
 
@@ -723,7 +722,7 @@ static void db_damaged_pages(void)
     CHECK_STR(value("database.corrupt"), "false");
     CHECK_STR(get(in_home("data/mariadb/ibdata1")), "data");
     CHECK_HAS(get(in_home("data/private/fake.restored")), "CREATE DATABASE shop");
-    appears("/api/history", "\"event\":\"rebuilt\"", 3000);
+    appears("/api/history", "\"event\":\"rebuilt\"", 15000);
     stop();
     CHECK(!pf_exists(in_home("run/database.pid")));
 }
@@ -764,7 +763,7 @@ static void db_config(void)
     db_command("start");
     CHECK(db_up());
     CHECK_HAS(get(in_home("config/my.ini")), "max_connections=50");
-    appears("/api/history", "\"event\":\"config-rollback\"", 3000);
+    appears("/api/history", "\"event\":\"config-rollback\"", 15000);
     stop();
 }
 
@@ -834,7 +833,7 @@ static bool run_core(pf_proc *p)
     spec.detached = true;
     pf_remove(in_home("run/control.token"));
     if (!pf_proc_spawn(&spec, p, err, sizeof err)) return false;
-    for (int i = 0; i < 200; i++) {
+    for (int i = 0; i < 600; i++) {
         if (pf_exists(in_home("run/control.token")) && call("GET", "/api/session", NULL, NULL) == 200) return true;
         pf_sleep_ms(50);
     }
@@ -862,7 +861,7 @@ static void core_crash(void)
     if (!start()) return;
     CHECK(db_up());
     CHECK_INT(db_pid(), database); /* taken over, not started twice */
-    appears("/api/history", "\"event\":\"adopted\"", 3000);
+    appears("/api/history", "\"event\":\"adopted\"", 15000);
     CHECK_INT(page("localhost", "/"), 200);
     stop();
     CHECK(!alive(database));
@@ -915,6 +914,65 @@ static void command_line(void)
     reply_free(&g_r);
 }
 
+/* ---- the end of a Windows session ---------------------------------------------------------------------- */
+#ifdef _WIN32
+static HWND session_window(int64_t pid)
+{
+    for (int i = 0; i < 200; i++, pf_sleep_ms(50))
+        for (HWND w = NULL; (w = FindWindowExW(NULL, w, PF_SESSION_WINDOW, NULL)) != NULL;) {
+            DWORD owner = 0;
+            GetWindowThreadProcessId(w, &owner);
+            if (owner == (DWORD)pid) return w;
+        }
+    return NULL;
+}
+
+static DWORD_PTR tell(HWND w, UINT msg, WPARAM wp)
+{
+    DWORD_PTR answer = 0;
+    CHECK(SendMessageTimeoutW(w, msg, wp, (LPARAM)ENDSESSION_LOGOFF, SMTO_NORMAL, 60000, &answer) != 0);
+    return answer;
+}
+#endif
+
+/* Windows sends the same two messages before it ends the programs. */
+static void sign_out(void)
+{
+#ifdef _WIN32
+    USEROBJECTFLAGS f = {0};
+    pf_proc p;
+    if (!GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &f, sizeof f, NULL) || !(f.dwFlags & WSF_VISIBLE)) {
+        test_skip("this session has no desktop");
+        return;
+    }
+    prepare("https = off\n", "");
+    CHECK(run_core(&p));
+    HWND w = session_window(p.pid);
+    CHECK(w != NULL);
+    sign_in();
+    db_command("start");
+    CHECK(db_up());
+    int64_t database = db_pid();
+    CHECK(alive(database));
+
+    CHECK_INT(tell(w, WM_QUERYENDSESSION, 0), TRUE);
+    tell(w, WM_ENDSESSION, FALSE); /* another program said no */
+    CHECK(settles("/api/status", "database.state", "running", 1000) && db_pid() == database);
+
+    CHECK_INT(tell(w, WM_QUERYENDSESSION, 0), TRUE);
+    tell(w, WM_ENDSESSION, TRUE);
+    /* From here on Windows may end everything, so all has to be done by now. */
+    CHECK(!alive(database) && !pf_exists(in_home("run/database.running")));
+    CHECK_HAS(get(in_home("logs/database.log")), "Shutdown complete");
+    CHECK(!strstr(get(in_home("logs/portforge.log")), "crash"));
+    CHECK(pf_proc_wait(&p, 10000) && p.exit_code == 0);
+    pf_proc_close(&p);
+    reply_free(&g_r);
+#else
+    test_skip("only Windows has this");
+#endif
+}
+
 /* ---- the real programs --------------------------------------------------------------------------------- */
 static int query(const char *sql, bool write)
 {
@@ -960,11 +1018,11 @@ static void real_php(void)
     CHECK_INT(page("localhost", "/chunks.php"), 200);
     CHECK(g_r.complete && g_r.body.len == 500000);
     CHECK_INT(page("localhost", "/broken.php"), 200);
-    appears("/api/logs?source=php&level=error", "undefined_function", 5000);
+    appears("/api/logs?source=php&level=error", "undefined_function", 15000);
     page("localhost", "/syntax.php");
-    appears("/api/logs?source=php&level=error", "Parse error", 5000);
+    appears("/api/logs?source=php&level=error", "Parse error", 15000);
     page("localhost", "/memory.php");
-    appears("/api/logs?source=php&level=error", "Allowed memory size", 5000);
+    appears("/api/logs?source=php&level=error", "Allowed memory size", 15000);
     CHECK_INT(page("localhost", "/session.php"), 200);
     CHECK_STR(pf_buf_str(&g_r.body), "1");
     char cookie[256];
@@ -1033,7 +1091,7 @@ static void real_database(void)
     CHECK(settles("/api/status", "database.state", "running", 60000));
     CHECK_INT(query("SELECT COUNT(*) FROM shop.items", false), 200);
     CHECK_STR(value("results.0.rows.0.0"), "3");
-    appears("/api/history", "\"event\":\"recovered\"", 5000);
+    appears("/api/history", "\"event\":\"recovered\"", 15000);
 
     CHECK_INT(api_post("/api/config", "{\"file\":\"mysql\",\"text\":\"[mysqld]\\nno_such_option=1\\n\"}"), 422);
     CHECK_HAS(value("error"), "no_such_option");
@@ -1074,6 +1132,7 @@ const pf_test pf_tests[] = {
     {"database: backups", db_backups},
     {"core: killed and started again", core_crash},
     {"core: command line", command_line},
+    {"core: Windows signs out", sign_out},
     {"real: PHP", real_php},
     {"real: MariaDB", real_database},
     {NULL, NULL},

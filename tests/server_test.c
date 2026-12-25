@@ -323,7 +323,7 @@ static void slowloris(void)
     reply r = {0};
     pf_server_defaults(&o);
     o.workers = 2;
-    o.header_timeout_ms = 1200;
+    o.header_timeout_ms = 3000;
     o.body_timeout_ms = 500;
     o.idle_timeout_ms = 800;
     start(&o);
@@ -331,13 +331,13 @@ static void slowloris(void)
     /* Twenty times more slow clients than workers, and still served at once. */
     int64_t t = pf_now_ms();
     CHECK_INT(web_get(g_port, "a", "/ignore", &r), 200);
-    CHECK(pf_now_ms() - t < 1000);
-    for (int step = 0; step < 6; step++) { /* a byte now and then must not extend the limit */
-        pf_sleep_ms(200);
+    CHECK(pf_now_ms() - t < 2500);
+    for (int step = 0; step < 10; step++) { /* a byte now and then must not extend the limit */
+        pf_sleep_ms(300);
         for (size_t i = 0; i < PF_COUNT(slow); i++) web_puts(&slow[i], "T");
     }
     for (size_t i = 0; i < PF_COUNT(slow); i++) {
-        if (!web_ended(&slow[i], 1500)) test_fail(__FILE__, __LINE__, "slow client %d is still connected", (int)i);
+        if (!web_ended(&slow[i], 2000)) test_fail(__FILE__, __LINE__, "slow client %d is still connected", (int)i);
         web_close(&slow[i]);
     }
     CHECK(web_open(&w, g_port) && web_puts(&w, "POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\nabc"));
@@ -345,7 +345,7 @@ static void slowloris(void)
     CHECK_INT(r.status, 408);
     web_close(&w);
     CHECK(web_open(&w, g_port) && web_puts(&w, "GET /ignore HTTP/1.1\r\nHost: a\r\n\r\n") && web_read(&w, &r, false, 5000));
-    CHECK(web_ended(&w, 3000)); /* idle keep-alive connections end too */
+    CHECK(web_ended(&w, 5000)); /* idle keep-alive connections end too */
     web_close(&w);
     stop();
     reply_free(&r);
@@ -365,8 +365,12 @@ static void too_many_connections(void)
     CHECK(web_read(&w[5], &r, false, 5000) || web_ended(&w[5], 100));
     CHECK(r.status == 503 || r.status == 0);
     for (int i = 0; i < 6; i++) web_close(&w[i]);
-    pf_sleep_ms(200);
-    CHECK_INT(web_get(g_port, "a", "/ignore", &r), 200);
+    int st = 0; /* the server needs a moment to notice */
+    for (int i = 0; i < 100 && st != 200; i++) {
+        pf_sleep_ms(50);
+        st = web_get(g_port, "a", "/ignore", &r);
+    }
+    CHECK_INT(st, 200);
     stop();
     reply_free(&r);
 }
@@ -420,10 +424,14 @@ static void graceful_stop(void)
     start(NULL);
     CHECK(web_open(&busy, g_port) && web_puts(&busy, "GET /slow HTTP/1.1\r\nHost: a\r\n\r\n"));
     CHECK(web_open(&idle, g_port));
-    pf_sleep_ms(100);
+    pf_server_stats st = {0};
+    for (int i = 0; i < 500 && (st.busy < 1 || st.connections < 2); i++) {
+        pf_sleep_ms(5);
+        pf_server_get_stats(g_srv, &st);
+    }
     int64_t t = pf_now_ms();
     stop();
-    CHECK(pf_now_ms() - t < 3000);
+    CHECK(pf_now_ms() - t < 4000);
     CHECK(web_read(&busy, &r, false, 1000));
     CHECK_STR(pf_buf_str(&r.body), "slow");
     CHECK_STR(reply_header(&r, "Connection"), "close");

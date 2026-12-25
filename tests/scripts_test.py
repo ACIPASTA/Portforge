@@ -4,12 +4,14 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import os
 import pathlib
 import re
 import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -23,7 +25,8 @@ def load(name):
     return module
 
 
-hygiene, notes, package, runtimes = (load(n) for n in ("check_hygiene", "generate_release_notes", "package", "fetch_runtimes"))
+hygiene, notes, package, runtimes, ci = (
+    load(n) for n in ("check_hygiene", "generate_release_notes", "package", "fetch_runtimes", "ci"))
 
 CHANGELOG = """\
 # Changelog
@@ -205,6 +208,48 @@ class Documents(unittest.TestCase):
                 "bold paragraphs": len(re.findall(r"^\*\*", text, re.M)),
             }
         self.assertEqual(shape(self.read("README.md")), shape(self.read("README.tr.md")))
+
+
+class WorkflowSteps(unittest.TestCase):
+    """scripts/ci.py"""
+
+    def step(self, code, *options):
+        out = io.BytesIO()
+        with tempfile.TemporaryDirectory() as folder:
+            summary = pathlib.Path(folder) / "summary.md"
+            with unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+                rc = ci.main([*options, "--title", "Test", sys.executable, "-c", code], out)
+            return rc, out.getvalue().decode(), summary.read_text("utf-8") if summary.exists() else ""
+
+    def test_success_says_nothing(self):
+        rc, out, summary = self.step("print('core: killed and started again ok')")
+        self.assertEqual((rc, out.split(), summary), (0, "core: killed and started again ok".split(), ""))
+
+    def test_a_failure_is_explained(self):
+        rc, out, summary = self.step("print('fine'); print('    app_test.c:7: 100% wrong'); print('::x'); raise SystemExit(8)")
+        self.assertEqual(rc, 8)
+        self.assertIn("\n::error title=Test::app_test.c:7: 100%25 wrong\n", out)
+        self.assertIn("app_test.c:7: 100% wrong", summary)
+        self.assertIn("fine", summary)
+
+    def test_a_hanging_command_is_ended(self):
+        rc, out, summary = self.step("import time; print('begun', flush=True); time.sleep(60)", "--minutes", "0.03")
+        self.assertEqual(rc, 124)
+        self.assertIn("still running", out)
+        self.assertIn("begun", summary)
+
+    def test_a_missing_program_is_a_failure(self):
+        out = io.BytesIO()
+        self.assertEqual(ci.main(["no-such-program-here"], out), 127)
+        self.assertIn(b"::error title=no-such-program-here::error: no-such-program-here cannot be started", out.getvalue())
+
+    def test_what_tells_the_reason(self):
+        for line in ("x.c(145,5): error C2308: concatenating mismatched strings", "LINK : fatal error LNK1120: 1 unresolved externals",
+                     "src/a.c:3:1: error: unknown type name", "tests/a.sh:3:1: warning: glob [SC2211]", "==1==ERROR: AddressSanitizer: x",
+                     "  4/4 Test #4: app_test ...***Timeout 420.03 sec", "  php: requests       HANGS", "CMake Error at CMakeLists.txt:3:"):
+            self.assertRegex(line, ci.TELLING)
+        for line in ("php: crashes and hangs    ok  2100 ms", "src/a.c:3:1: warning: unused", "  0 Error(s)", "[3/9] Building C object error.c.o"):
+            self.assertNotRegex(line, ci.TELLING)
 
 
 if __name__ == "__main__":

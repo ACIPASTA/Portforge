@@ -278,14 +278,17 @@ static int server(int argc, char **argv)
     if (pf_exists(dirty)) log_line(log, "InnoDB: Starting crash recovery from checkpoint LSN=42");
     pf_write_file(dirty, "x", 1, false);
     stop_channel();
+    /* First the file, then the port: the real server, too, lets nobody log in
+     * before its process id can be read. */
+    pf_fmt(num, sizeof num, "%lld\n", (long long)pf_self_pid());
+    pf_write_file(pid, num, strlen(num), false);
     pf_parse_i64(port, 1, 65535, &n);
     pf_sock ls = pf_sock_listen("127.0.0.1", (uint16_t)n, 16, NULL);
     if (ls == PF_BAD_SOCK) {
         log_line(log, "[ERROR] Can't start server: Bind on TCP/IP port");
+        pf_remove(pid);
         return 1;
     }
-    pf_fmt(num, sizeof num, "%lld\n", (long long)pf_self_pid());
-    pf_write_file(pid, num, strlen(num), false);
     log_line(log, "mariadbd: ready for connections.");
     while (!stopping()) {
         if (!pf_sock_wait(ls, false, 50)) continue;

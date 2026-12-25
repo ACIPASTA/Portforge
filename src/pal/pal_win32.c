@@ -4,11 +4,15 @@
 #include <aclapi.h>
 #include <bcrypt.h>
 #include <iphlpapi.h>
+#include <limits.h>
+#include <mstcpip.h>
 #include <process.h>
 #include <psapi.h>
 #include <shellapi.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
+#include <wctype.h>
 
 /* ---- lifecycle -------------------------------------------------------- */
 bool pf_pal_init(void)
@@ -437,7 +441,7 @@ static bool owner_from_table(ULONG family, uint16_t port, DWORD *pid)
 {
     ULONG size = 0;
     void *buf = NULL;
-    DWORD rc;
+    DWORD rc = ERROR_INSUFFICIENT_BUFFER;
     bool found = false;
     for (int i = 0; i < 5; i++) {
         rc = GetExtendedTcpTable(buf, &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
@@ -1273,10 +1277,50 @@ char **pf_utf8_args(int *argc, char **argv)
 /* ---- shutdown --------------------------------------------------------- */
 static HANDLE g_stop_event, g_done_event;
 
+/* Windows tells only windows about the end of a session: console handlers are
+ * left out as soon as a program has loaded user32.dll, as this one has. */
+static LRESULT CALLBACK session_message(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+{
+    bool turkish = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_TURKISH;
+    if (msg == WM_QUERYENDSESSION) { /* somebody else may still say no */
+        ShutdownBlockReasonCreate(w, turkish ? L"PortForge veritaban\u0131n\u0131 kapat\u0131yor."
+                                             : L"PortForge is closing the database.");
+        return TRUE;
+    }
+    if (msg == WM_ENDSESSION) {
+        if (wp) { /* the process may be gone as soon as this returns */
+            SetEvent(g_stop_event);
+            WaitForSingleObject(g_done_event, 10 * 60 * 1000);
+        }
+        ShutdownBlockReasonDestroy(w);
+        return 0;
+    }
+    if (msg == WM_CLOSE) { /* taskkill without /F */
+        SetEvent(g_stop_event);
+        return 0;
+    }
+    return DefWindowProcW(w, msg, wp, lp);
+}
+
+static void session_window(void *arg)
+{
+    WNDCLASSW wc;
+    MSG msg;
+    (void)arg;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = session_message;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = PF_SESSION_WINDOW;
+    /* Never shown, but not a message-only window: those are not told either. */
+    if (!RegisterClassW(&wc) || !CreateWindowExW(0, PF_SESSION_WINDOW, L"PortForge", 0, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL)) return;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+}
+
 static BOOL WINAPI console_handler(DWORD type)
 {
+    if (type == CTRL_LOGOFF_EVENT) return TRUE; /* only services get it, and they go on */
     SetEvent(g_stop_event);
-    if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT) {
+    if (type == CTRL_CLOSE_EVENT || type == CTRL_SHUTDOWN_EVENT) {
         /* Windows ends the process when this returns, so hold it here until
          * the services are down. The database is detached and has already
          * been told to stop, so it finishes even if Windows loses patience. */
@@ -1285,14 +1329,25 @@ static BOOL WINAPI console_handler(DWORD type)
     return TRUE;
 }
 
+/* False for services: nobody signs out of their session. */
+static bool session_visible(void)
+{
+    USEROBJECTFLAGS f = {0};
+    return GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &f, sizeof f, NULL) && (f.dwFlags & WSF_VISIBLE);
+}
+
 void pf_shutdown_install(void)
 {
+    pf_thread t;
     if (g_stop_event) return;
     g_stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     g_done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     SetConsoleCtrlHandler(console_handler, TRUE);
-    /* Stop after ordinary applications during logoff. */
-    SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);
+    /* Windows ends programs from the highest number to the lowest. PHP and the
+     * database have 0x280 like everybody else, so they still run when it is our
+     * turn to stop them properly. Services are told in another way. */
+    SetProcessShutdownParameters(0x3FF, 0);
+    if (session_visible() && pf_thread_start(&t, session_window, NULL)) CloseHandle(t);
 }
 
 void pf_shutdown_request(void)

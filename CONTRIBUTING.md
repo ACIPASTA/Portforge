@@ -37,6 +37,11 @@ Two groups need real programs and are skipped without them:
 On Windows, `python scripts/fetch_runtimes.py --into runtimes php mariadb`
 downloads both.
 
+A test that runs for more than three minutes counts as hanging and ends the
+program; `PF_TEST_SECONDS` sets another limit. On GitHub the workflows start
+their steps through `scripts/ci.py`, which shows the reason of a failure on the
+overview page of the run.
+
 Before you open a pull request:
 
 ```sh

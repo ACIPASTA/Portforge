@@ -51,6 +51,9 @@ include_directories(SYSTEM "${pf_tls_config}") # threading_alt.h
 if(NOT MSVC)
   add_compile_options("-ffile-prefix-map=${pf_tls_src}/=mbedtls/")
 endif()
+# It asks for the rules of an old CMake, which would ignore our choice of the
+# Visual C++ runtime and mix two of them in one program.
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
 add_subdirectory("${pf_tls_src}" "${CMAKE_BINARY_DIR}/mbedtls" EXCLUDE_FROM_ALL)
 
 add_library(pf_mbedtls INTERFACE)

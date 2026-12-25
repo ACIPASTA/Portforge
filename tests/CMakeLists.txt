@@ -35,5 +35,5 @@ target_compile_definitions(app_test PRIVATE
 
 foreach(name IN ITEMS unit fuzz server_test app_test)
   add_test(NAME ${name} COMMAND ${name})
-  set_tests_properties(${name} PROPERTIES TIMEOUT 600)
+  set_tests_properties(${name} PROPERTIES TIMEOUT 280)
 endforeach()

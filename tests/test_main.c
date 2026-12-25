@@ -5,6 +5,7 @@
 static int g_failed, g_test_failed;
 static bool g_skipped;
 static char g_dir[PF_PATH_MAX], g_program[PF_PATH_MAX];
+static pf_atomic g_limit; /* when it counts as hanging; 0 = no test runs, -1 = all done */
 
 void test_fail(const char *file, int line, const char *fmt, ...)
 {
@@ -17,6 +18,21 @@ void test_fail(const char *file, int line, const char *fmt, ...)
     va_end(ap);
     printf("\n");
     fflush(stdout);
+}
+
+/* Ends the program when a test hangs, and says which one it was. */
+static void watch(void *arg)
+{
+    (void)arg;
+    while (pf_atomic_get(&g_limit) >= 0) {
+        int64_t limit = pf_atomic_get(&g_limit);
+        if (limit > 0 && pf_now_ms() > limit) {
+            printf("HANGS\n");
+            fflush(stdout);
+            _Exit(3);
+        }
+        pf_sleep_ms(50);
+    }
 }
 
 void test_skip(const char *why)
@@ -83,8 +99,13 @@ const char *test_program(const char *name)
 int main(int argc, char **argv)
 {
     int run = 0, skipped = 0;
+    int64_t seconds = 180;
+    char text[16];
+    pf_thread watcher;
     char **args = pf_utf8_args(&argc, argv);
     if (!pf_pal_init()) return 2;
+    if (pf_getenv("PF_TEST_SECONDS", text, sizeof text)) pf_parse_i64(text, 1, 86400, &seconds);
+    if (!pf_thread_start(&watcher, watch, NULL)) return 2;
     for (const pf_test *t = pf_tests; t->name; t++) {
         bool wanted = argc < 2;
         for (int i = 1; i < argc; i++) wanted = wanted || strstr(t->name, args[i]);
@@ -94,7 +115,9 @@ int main(int argc, char **argv)
         g_skipped = false;
         printf("  %-44s", t->name);
         fflush(stdout);
+        pf_atomic_set(&g_limit, start + seconds * 1000);
         t->fn();
+        pf_atomic_set(&g_limit, 0);
         run++;
         if (g_skipped && !g_test_failed) skipped++;
         else printf("%s  %lld ms\n", g_test_failed ? "FAILED" : "ok", (long long)(pf_now_ms() - start));
@@ -103,6 +126,8 @@ int main(int argc, char **argv)
         g_dir[0] = 0;
         fflush(stdout);
     }
+    pf_atomic_set(&g_limit, -1);
+    pf_thread_join(watcher);
     printf("%d tests, %d failed, %d skipped\n", run, g_failed, skipped);
     pf_pal_cleanup();
     return g_failed ? 1 : 0;

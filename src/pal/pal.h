@@ -257,6 +257,9 @@ char **pf_utf8_args(int *argc, char **argv);
 /* Routes Ctrl+C, SIGTERM, console close, logoff and system shutdown into one
  * flag. The OS is held off until pf_shutdown_complete() so the database can
  * finish flushing. */
+#ifdef _WIN32
+#define PF_SESSION_WINDOW L"PortForgeSession" /* hears that Windows signs out */
+#endif
 void pf_shutdown_install(void);
 void pf_shutdown_request(void);
 bool pf_shutdown_wait(int timeout_ms);

@@ -114,9 +114,9 @@ static bool parse_host(const char *v, char *out, size_t cap, uint16_t *port)
     }
     if (n == 0 || !pf_copy_n(out, cap, v, n)) return false;
     if (v[n] == ':') {
-        int64_t p;
+        int64_t p = 0; /* "host:" without a number is allowed */
         if (v[n + 1] && !pf_parse_i64(v + n + 1, 1, 65535, &p)) return false;
-        if (v[n + 1]) *port = (uint16_t)p;
+        *port = (uint16_t)p;
     } else if (v[n]) {
         return false;
     }

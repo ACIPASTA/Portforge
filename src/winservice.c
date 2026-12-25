@@ -5,7 +5,9 @@
 #include <string.h>
 
 #define NAME L"PortForge"
+/* Twice, because Microsoft's compiler refuses to join wide and narrow text. */
 #define ACCOUNT "NT SERVICE\\PortForge"
+#define ACCOUNT_W L"NT SERVICE\\PortForge"
 
 static SERVICE_STATUS_HANDLE g_handle;
 static SERVICE_STATUS g_status;
@@ -142,7 +144,7 @@ static int install(const char *home)
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
     if (!scm) return fail("cannot reach the service manager");
     SC_HANDLE s = CreateServiceW(scm, NAME, L"PortForge", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
-                                 SERVICE_ERROR_NORMAL, wide, NULL, NULL, NULL, L"" ACCOUNT, NULL);
+                                 SERVICE_ERROR_NORMAL, wide, NULL, NULL, NULL, ACCOUNT_W, NULL);
     int rc = 0;
     if (!s) {
         rc = GetLastError() == ERROR_SERVICE_EXISTS ? (fputs("The service is already installed.\n", stderr), 1) : fail("cannot create the service");

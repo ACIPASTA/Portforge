@@ -31,7 +31,9 @@ trap 'exit 1' HUP INT TERM
 archive=$(python3 "$root/scripts/package.py" --build "$build" --platform "$platform")
 mkdir "$work/unpacked"
 tar xzf "$root/$archive" -C "$work/unpacked"
-"$work"/unpacked/*/install.sh --prefix "$prefix"
+set -- "$work"/unpacked/*/install.sh
+installer=$1
+"$installer" --prefix "$prefix"
 bin=$prefix/bin/portforge
 [ "$("$bin" version)" = "PortForge $(cat "$root/VERSION")" ] || fail "wrong version"
 
@@ -54,7 +56,7 @@ pid=
 [ ! -e "$bin" ] || fail "the program is still there"
 [ -f "$PORTFORGE_HOME/config/portforge.ini" ] || fail "the data was deleted without being asked"
 
-"$work"/unpacked/*/install.sh --prefix "$prefix" >/dev/null
+"$installer" --prefix "$prefix" >/dev/null
 "$work/uninstall.sh" --prefix "$prefix" --purge --yes
 [ ! -e "$PORTFORGE_HOME" ] || fail "--purge kept the data"
 echo "install_test: ok"

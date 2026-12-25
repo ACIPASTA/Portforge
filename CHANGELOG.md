@@ -9,6 +9,48 @@ Turkish part with the same entries; the release notes are generated from them
 Önemli değişiklikler burada listelenir. Her sürümün aynı maddeleri içeren
 İngilizce ve Türkçe bölümleri vardır; sürüm notları bunlardan üretilir.
 
+## [1.0.1] - 2026-12-25
+
+### English
+
+#### Fixed
+
+- Windows: the database is closed properly before you sign out or shut down.
+  Until now Windows ended it first, and it had to recover at the next start.
+- macOS: PHP and Java programs also end when PortForge itself crashes or is
+  killed, as they already did on Windows and Linux.
+- macOS: checking whether PHP is ready no longer counts as one of the requests
+  after which a PHP process is replaced.
+- Linux and macOS: programs started at the same moment can no longer keep each
+  other's pipes and ports open.
+- macOS: every thread gets a stack of 2 MB, as much as large requests may need.
+
+#### Changed
+
+- Building with Visual Studio: all needed Windows headers are included directly,
+  and MbedTLS uses the same C runtime as PortForge.
+
+### Türkçe
+
+#### Düzeltildi
+
+- Windows: oturumu veya bilgisayarı kapattığınızda veritabanı önce düzgün biçimde
+  kapatılır. Eskiden Windows onu PortForge'dan önce sonlandırıyordu ve sonraki
+  açılışta kurtarma gerekiyordu.
+- macOS: PortForge'un kendisi çökerse veya zorla kapatılırsa PHP ve Java
+  programları da kapanır; Windows ve Linux'ta zaten böyleydi.
+- macOS: PHP'nin hazır olup olmadığının denetlenmesi, bir PHP sürecinin
+  yenilenmeden önce yanıtladığı isteklerden sayılmaz.
+- Linux ve macOS: aynı anda başlatılan programlar artık birbirlerinin veri
+  kanallarını ve portlarını açık tutamaz.
+- macOS: her iş parçacığı, büyük isteklerin gerektirebileceği 2 MB'lık yığın
+  belleği alır.
+
+#### Değişti
+
+- Visual Studio ile derleme: gereken tüm Windows başlık dosyaları doğrudan
+  eklenir ve MbedTLS, PortForge ile aynı C çalışma zamanını kullanır.
+
 ## [1.0.0] - 2026-12-24
 
 ### English
@@ -91,4 +133,5 @@ Turkish part with the same entries; the release notes are generated from them
 - Katı istek çözümleme, yol denetimi ve sınırlar; istek kaçakçılığına, başlık
   enjeksiyonuna, dizin dışına çıkmaya ve yavaş istemcilere karşı korur.
 
+[1.0.1]: ../../releases/tag/v1.0.1
 [1.0.0]: ../../releases/tag/v1.0.0

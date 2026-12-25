@@ -35,6 +35,40 @@
 
 extern char **environ;
 
+/* ---- descriptors and fork() -------------------------------------------- */
+/* A new process holds a copy of every descriptor until it runs its program.
+ * The lock is held for that long, so whoever opens a port can be sure that no
+ * copy of a listener closed a moment ago still occupies it. */
+static pthread_mutex_t g_spawning = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef __linux__
+/* The system sets close-on-exec in the same step as it opens something. */
+static void descriptors_lock(void) {}
+static void descriptors_unlock(void) {}
+#else
+/* Here that is a second step, and no fork() may fall between the two: the
+ * child would keep the descriptor, and its reader would never see the end. */
+static pthread_mutex_t g_descriptors = PTHREAD_MUTEX_INITIALIZER;
+static void descriptors_lock(void) { pthread_mutex_lock(&g_descriptors); }
+static void descriptors_unlock(void) { pthread_mutex_unlock(&g_descriptors); }
+#endif
+
+static bool open_pipe(int p[2])
+{
+#ifdef __linux__
+    return pipe2(p, O_CLOEXEC) == 0;
+#else
+    descriptors_lock();
+    bool ok = pipe(p) == 0;
+    if (ok) {
+        fcntl(p[0], F_SETFD, FD_CLOEXEC);
+        fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    }
+    descriptors_unlock();
+    return ok;
+#endif
+}
+
 /* ---- lifecycle -------------------------------------------------------- */
 bool pf_pal_init(void)
 {
@@ -66,17 +100,23 @@ static void *thread_main(void *p)
     return NULL;
 }
 
+/* macOS gives a thread 512 KB and musl even less; Windows and glibc more. */
+#define STACK_BYTES ((size_t)2 << 20)
+
 bool pf_thread_start(pf_thread *t, pf_thread_fn fn, void *arg)
 {
     thread_start *ts = malloc(sizeof *ts);
+    pthread_attr_t a;
+    size_t have = 0;
     if (!ts) return false;
     ts->fn = fn;
     ts->arg = arg;
-    if (pthread_create(t, NULL, thread_main, ts) != 0) {
-        free(ts);
-        return false;
-    }
-    return true;
+    pthread_attr_init(&a);
+    if (pthread_attr_getstacksize(&a, &have) != 0 || have < STACK_BYTES) pthread_attr_setstacksize(&a, STACK_BYTES);
+    bool ok = pthread_create(t, &a, thread_main, ts) == 0;
+    pthread_attr_destroy(&a);
+    if (!ok) free(ts);
+    return ok;
 }
 
 void pf_thread_join(pf_thread t) { pthread_join(t, NULL); }
@@ -200,11 +240,12 @@ static void prepare_fd(int fd)
 static int new_socket(int family, int type)
 {
 #ifdef SOCK_CLOEXEC
-    int fd = socket(family, type | SOCK_CLOEXEC, 0);
-#else
-    int fd = socket(family, type, 0);
+    type |= SOCK_CLOEXEC;
 #endif
+    descriptors_lock();
+    int fd = socket(family, type, 0);
     if (fd >= 0) prepare_fd(fd);
+    descriptors_unlock();
     return fd;
 }
 
@@ -233,8 +274,11 @@ pf_sock pf_sock_listen(const char *ip, uint16_t port, int backlog, pf_neterr *er
     if (s >= 0) {
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
         if (ai->ai_family == AF_INET6) setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on);
-        if (bind(s, ai->ai_addr, ai->ai_addrlen) != 0 || listen(s, backlog) != 0) {
-            set_err(err, map_neterr(errno));
+        pthread_mutex_lock(&g_spawning);
+        int e = bind(s, ai->ai_addr, ai->ai_addrlen) != 0 || listen(s, backlog) != 0 ? errno : 0;
+        pthread_mutex_unlock(&g_spawning);
+        if (e != 0) {
+            set_err(err, map_neterr(e));
             close(s);
             s = -1;
         }
@@ -269,9 +313,15 @@ pf_sock pf_sock_accept(pf_sock ls, char *ip, size_t ip_len, uint16_t *port)
 {
     struct sockaddr_storage ss;
     socklen_t n = sizeof ss;
+    descriptors_lock();
+#ifdef __linux__
+    int s = accept4(ls, (struct sockaddr *)&ss, &n, SOCK_CLOEXEC);
+#else
     int s = accept(ls, (struct sockaddr *)&ss, &n);
+#endif
+    if (s >= 0) prepare_fd(s);
+    descriptors_unlock();
     if (s < 0) return PF_BAD_SOCK;
-    prepare_fd(s);
     tune(s);
     addr_to_text(&ss, ip, ip_len, port);
     return s;
@@ -414,7 +464,7 @@ int pf_sock_send(pf_sock s, const void *buf, size_t len, int timeout_ms)
 bool pf_wakeup_open(pf_wakeup *w)
 {
     int p[2];
-    if (pipe(p) != 0) return false;
+    if (!open_pipe(p)) return false;
     prepare_fd(p[0]);
     prepare_fd(p[1]);
     w->rd = p[0];
@@ -443,12 +493,23 @@ void pf_wakeup_close(pf_wakeup *w)
 }
 
 #ifdef __APPLE__
-bool pf_port_listening(uint16_t port)
+static bool listens_on(pid_t pid, uint16_t port)
 {
-    /* macOS has no cheap listener table, so try the port. */
-    pf_sock s = pf_sock_connect("127.0.0.1", port, 500, NULL);
-    pf_sock_close(s);
-    return s != PF_BAD_SOCK;
+    int bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (bytes <= 0) return false; /* gone, or another user's program */
+    struct proc_fdinfo *fds = malloc((size_t)bytes);
+    bool found = false;
+    int n = fds ? proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, bytes) / (int)sizeof *fds : 0;
+    for (int i = 0; i < n && !found; i++) {
+        struct socket_fdinfo si;
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, sizeof si) < (int)sizeof si) continue;
+        if (si.psi.soi_kind != SOCKINFO_TCP) continue;
+        const struct tcp_sockinfo *t = &si.psi.soi_proto.pri_tcp;
+        found = t->tcpsi_state == TSI_S_LISTEN && ntohs((uint16_t)t->tcpsi_ini.insi_lport) == port;
+    }
+    free(fds);
+    return found;
 }
 
 void pf_find_port_owner(uint16_t port, pf_port_owner *out)
@@ -458,27 +519,28 @@ void pf_find_port_owner(uint16_t port, pf_port_owner *out)
     if (bytes <= 0) return;
     pid_t *pids = calloc(1, (size_t)bytes);
     if (!pids) return;
-    bytes = proc_listpids(PROC_ALL_PIDS, 0, pids, bytes);
-    int count = bytes / (int)sizeof(pid_t);
-    for (int i = 0; i < count && !out->found; i++) {
-        struct proc_fdinfo fds[512];
-        int n = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, fds, sizeof fds);
-        for (int k = 0; k < n / (int)sizeof fds[0]; k++) {
-            struct socket_fdinfo si;
-            if (fds[k].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
-            if (proc_pidfdinfo(pids[i], fds[k].proc_fd, PROC_PIDFDSOCKETINFO, &si, sizeof si) < (int)sizeof si)
-                continue;
-            if (si.psi.soi_kind != SOCKINFO_TCP) continue;
-            const struct tcp_sockinfo *t = &si.psi.soi_proto.pri_tcp;
-            if (t->tcpsi_state == TSI_S_LISTEN && ntohs((uint16_t)t->tcpsi_ini.insi_lport) == port) {
-                out->found = true;
-                out->pid = pids[i];
-                pf_proc_name(pids[i], out->name, sizeof out->name);
-                break;
-            }
-        }
+    int n = proc_listpids(PROC_ALL_PIDS, 0, pids, bytes) / (int)sizeof *pids;
+    for (int i = 0; i < n && !out->found; i++) {
+        if (pids[i] <= 0 || !listens_on(pids[i], port)) continue;
+        out->found = true;
+        out->pid = pids[i];
+        pf_proc_name(pids[i], out->name, sizeof out->name);
     }
     free(pids);
+}
+
+bool pf_port_listening(uint16_t port)
+{
+    /* Connecting would be simpler, but php-cgi would have to answer it and
+     * count it as one of the requests after which it ends. Our own children
+     * are asked first, because they are almost always the ones meant. */
+    pid_t children[256];
+    int n = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), children, sizeof children) / (int)sizeof *children;
+    for (int i = 0; i < n; i++)
+        if (children[i] > 0 && listens_on(children[i], port)) return true;
+    pf_port_owner o;
+    pf_find_port_owner(port, &o);
+    return o.found;
 }
 #else
 static bool inode_for_port(const char *table, uint16_t port, unsigned long *inode)
@@ -790,11 +852,8 @@ pf_file pf_temp_file(const char *dir)
 {
     char path[PF_PATH_MAX];
     if (snprintf(path, sizeof path, "%s/spool-XXXXXX", dir) >= (int)sizeof path) return PF_BAD_FILE;
-    int fd = mkstemp(path);
-    if (fd >= 0) {
-        fcntl(fd, F_SETFD, FD_CLOEXEC);
-        unlink(path);
-    }
+    int fd = mkostemp(path, O_CLOEXEC);
+    if (fd >= 0) unlink(path);
     return fd;
 }
 
@@ -833,14 +892,92 @@ static char **build_env(const pf_proc_spec *spec)
     return out;
 }
 
-bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err_len)
+#ifdef __linux__
+/* PR_SET_PDEATHSIG does this job, see spawn(). */
+static int start_watcher(void) { return -1; }
+static void forget_child(pid_t pid) { (void)pid; }
+#else
+/* When the core dies for whatever reason, its children must not live on and
+ * keep ports and files. macOS cannot be told so. Instead a small process of
+ * our own reads from a pipe that nobody but the core holds open. The end of
+ * that pipe means that the core is gone, and the watcher then ends every
+ * process group still on its list.
+ *
+ * A message is a process id when a child starts, and minus that id once it has
+ * ended. g_spawning guards the variable. */
+static int g_watcher = -1;
+
+/* Runs in a fork of a threaded program: system calls only, no libc state.
+ * Closes ready when it holds nothing of the core's any more. */
+static void watch(int rd, int ready)
+{
+    static pid_t list[1024];
+    struct sigaction sa;
+    int n = 0, limit = getdtablesize();
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = SIG_IGN;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    setsid(); /* Ctrl+C is meant for the core */
+    for (int fd = 0; fd < limit; fd++) /* its ports, locks and output, too */
+        if (fd != rd && fd != ready) close(fd);
+    close(ready);
+    for (;;) {
+        int32_t message = 0;
+        ssize_t got = read(rd, &message, sizeof message);
+        if (got < 0 && errno == EINTR) continue;
+        if (got != (ssize_t)sizeof message) break;
+        if (message > 0 && n < (int)(sizeof list / sizeof *list)) list[n++] = message;
+        for (int i = 0; message < 0 && i < n; i++) {
+            if (list[i] != -message) continue;
+            list[i] = list[--n];
+            break;
+        }
+    }
+    while (n > 0) kill(-list[--n], SIGKILL);
+    _exit(0);
+}
+
+/* Returns where children announce themselves. Called with g_spawning held. */
+static int start_watcher(void)
+{
+    int p[2], ready[2];
+    char c;
+    if (g_watcher >= 0 || !open_pipe(p)) return g_watcher;
+    if (!open_pipe(ready)) {
+        close(p[0]);
+        close(p[1]);
+        return -1;
+    }
+    descriptors_lock();
+    pid_t pid = fork();
+    if (pid == 0) watch(p[0], ready[1]);
+    descriptors_unlock();
+    close(p[0]);
+    close(ready[1]);
+    while (pid > 0 && read(ready[0], &c, 1) < 0 && errno == EINTR) {}
+    close(ready[0]);
+    if (pid < 0) close(p[1]);
+    else g_watcher = p[1];
+    return g_watcher;
+}
+
+/* Called with g_spawning held, after the child has been collected. */
+static void forget_child(pid_t pid)
+{
+    int32_t message = -(int32_t)pid;
+    if (g_watcher < 0 || write(g_watcher, &message, sizeof message) == (ssize_t)sizeof message) return;
+    close(g_watcher); /* somebody ended the watcher: the next child gets a new one */
+    g_watcher = -1;
+}
+#endif
+
+/* Called with g_spawning held until the child runs its own program. */
+static bool spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err_len)
 {
     int report[2];
-    memset(out, 0, sizeof *out);
-    if (err_len) err[0] = 0;
-    if (pipe(report) != 0) return false;
-    fcntl(report[0], F_SETFD, FD_CLOEXEC);
-    fcntl(report[1], F_SETFD, FD_CLOEXEC);
+    if (!open_pipe(report)) return false;
 
     /* Everything that allocates happens before fork(): another thread may
      * hold the malloc lock at that moment. */
@@ -856,19 +993,13 @@ bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err
     int fds[3] = {spec->in >= 0 ? spec->in : null_fd, spec->out >= 0 ? spec->out : null_fd,
                   spec->err >= 0 ? spec->err : null_fd};
     pid_t parent = getpid();
+    int watcher = spec->detached ? -1 : start_watcher();
 
+    descriptors_lock();
     pid_t pid = fork();
     if (pid == 0) {
         struct sigaction sa;
         sigset_t none;
-        memset(&sa, 0, sizeof sa);
-        sa.sa_handler = SIG_DFL;
-        sigaction(SIGPIPE, &sa, NULL);
-        sigaction(SIGINT, &sa, NULL);
-        sigaction(SIGTERM, &sa, NULL);
-        sigaction(SIGHUP, &sa, NULL);
-        sigemptyset(&none);
-        sigprocmask(SIG_SETMASK, &none, NULL);
         if (spec->detached) {
             setsid();
         } else {
@@ -878,6 +1009,19 @@ bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err
             if (getppid() != parent) _exit(127);
 #endif
         }
+        if (watcher >= 0) { /* before the core could die without having told */
+            int32_t me = (int32_t)getpid();
+            ssize_t w = write(watcher, &me, sizeof me);
+            (void)w;
+        }
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = SIG_DFL;
+        sigaction(SIGPIPE, &sa, NULL);
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+        sigaction(SIGHUP, &sa, NULL);
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
         /* Move the sources out of 0..2 first so dup2 cannot clobber one. */
         for (int i = 0; i < 3; i++) {
             int fd = fcntl(fds[i], F_DUPFD, 3);
@@ -899,6 +1043,7 @@ bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err
         _exit(127);
     }
     int fork_errno = errno;
+    descriptors_unlock();
     (void)parent;
     close(report[1]);
     close(null_fd);
@@ -912,8 +1057,12 @@ bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err
         do {
             n = read(report[0], &child_errno, sizeof child_errno);
         } while (n < 0 && errno == EINTR);
-        if (n != (ssize_t)sizeof child_errno) child_errno = 0; /* exec closed the pipe: success */
-        else waitpid(pid, NULL, 0);
+        if (n != (ssize_t)sizeof child_errno) {
+            child_errno = 0; /* exec closed the pipe: success */
+        } else {
+            waitpid(pid, NULL, 0);
+            forget_child(pid);
+        }
     }
     close(report[0]);
     if (child_errno != 0) {
@@ -931,6 +1080,16 @@ bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err
     out->pid = pid;
     out->is_child = true;
     return true;
+}
+
+bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err_len)
+{
+    memset(out, 0, sizeof *out);
+    if (err_len) err[0] = 0;
+    pthread_mutex_lock(&g_spawning);
+    bool ok = spawn(spec, out, err, err_len);
+    pthread_mutex_unlock(&g_spawning);
+    return ok;
 }
 
 bool pf_proc_adopt(int64_t pid, pf_proc *out)
@@ -953,7 +1112,12 @@ bool pf_proc_has_exited(pf_proc *p)
     pid_t r = waitpid((pid_t)p->pid, &st, WNOHANG);
     if (r == 0 || (r < 0 && errno == EINTR)) return false;
     p->exited = true;
-    if (r > 0) p->exit_code = WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st);
+    if (r > 0) {
+        p->exit_code = WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st);
+        pthread_mutex_lock(&g_spawning);
+        forget_child((pid_t)p->pid);
+        pthread_mutex_unlock(&g_spawning);
+    }
     return true;
 }
 
@@ -987,9 +1151,7 @@ void pf_proc_close(pf_proc *p) { memset(p, 0, sizeof *p); }
 bool pf_pipe(pf_file *rd, pf_file *wr)
 {
     int p[2];
-    if (pipe(p) != 0) return false;
-    fcntl(p[0], F_SETFD, FD_CLOEXEC);
-    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    if (!open_pipe(p)) return false;
     *rd = p[0];
     *wr = p[1];
     return true;
@@ -1218,7 +1380,7 @@ static void on_signal(int sig)
 void pf_shutdown_install(void)
 {
     struct sigaction sa;
-    if (g_stop_pipe[0] >= 0 || pipe(g_stop_pipe) != 0) return;
+    if (g_stop_pipe[0] >= 0 || !open_pipe(g_stop_pipe)) return;
     prepare_fd(g_stop_pipe[0]);
     prepare_fd(g_stop_pipe[1]);
     memset(&sa, 0, sizeof sa);
