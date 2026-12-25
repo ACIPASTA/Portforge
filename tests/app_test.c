@@ -200,6 +200,8 @@ static int page(const char *host, const char *path) { return page_after(host, pa
 
 static void kill_process(int64_t pid)
 {
+    CHECK(pid > 1);
+    if (pid <= 1) return; /* 0 would be this test and everything around it */
 #ifdef _WIN32
     HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, (DWORD)pid);
     CHECK(h != NULL);

@@ -28,6 +28,14 @@ static bool has(int argc, char **argv, const char *arg)
     return false;
 }
 
+static bool file_has(const char *path, const char *word)
+{
+    pf_buf b = {0};
+    bool found = pf_read_file(path, 1 << 20, &b) && strstr(pf_buf_str(&b), word);
+    pf_buf_free(&b);
+    return found;
+}
+
 /* Ends at once, without any clean-up: what a crash looks like from outside. */
 static void die(int code)
 {
@@ -189,12 +197,9 @@ static int php(int argc, char **argv)
     char max[16];
     int64_t port = 0, limit = 0;
     if (has(argc, argv, "-v")) {
-        for (int i = 1; i + 1 < argc; i++) {
-            pf_buf b = {0};
-            if (strcmp(argv[i], "-c") == 0 && pf_read_file(argv[i + 1], 1 << 20, &b) && strstr(pf_buf_str(&b), "bogus["))
+        for (int i = 1; i + 1 < argc; i++)
+            if (strcmp(argv[i], "-c") == 0 && file_has(argv[i + 1], "bogus["))
                 puts("PHP:  syntax error, unexpected '[' in php.ini on line 3");
-            pf_buf_free(&b);
-        }
         puts("PHP 8.4.0 (cgi-fcgi) (built: fake)");
         return 0;
     }
@@ -250,30 +255,25 @@ static int server(int argc, char **argv)
                *pid = option(argc, argv, "--pid-file="), *rescue = option(argc, argv, "--innodb-force-recovery=");
     char dirty[PF_PATH_MAX], path[PF_PATH_MAX], num[32];
     int64_t n = 0;
-    pf_buf b = {0};
-    pf_read_file(conf, 1 << 20, &b);
-    if (strstr(pf_buf_str(&b), "bogus=")) {
+    if (file_has(conf, "bogus=")) {
         puts("[ERROR] unknown variable 'bogus=1'");
         return 7;
     }
     if (has(argc, argv, "--help")) return 0;
-    if (strstr(b.data, "fake_fail_start")) {
+    if (file_has(conf, "fake_fail_start")) {
         log_line(log, "[ERROR] Aborting");
         return 1;
     }
     pf_fmt(path, sizeof path, "%s/ibdata1", data);
-    b.len = 0;
-    if (pf_read_file(path, 4096, &b) && strstr(pf_buf_str(&b), "corrupt") && !rescue) {
+    if (file_has(path, "corrupt") && !rescue) {
         log_line(log, "[ERROR] InnoDB: Database page corruption on disk or a failed file read of page 7");
         return 1;
     }
     pf_fmt(path, sizeof path, "%s/aria_log.00000001", data);
-    b.len = 0;
-    if (pf_read_file(path, 4096, &b) && strstr(pf_buf_str(&b), "damaged")) {
+    if (file_has(path, "damaged")) {
         log_line(log, "[ERROR] mariadbd: Aria recovery failed. Please run aria_chk -r on all Aria tables");
         return 1;
     }
-    pf_buf_free(&b);
     pf_fmt(dirty, sizeof dirty, "%s/fake.dirty", data);
     if (pf_exists(dirty)) log_line(log, "InnoDB: Starting crash recovery from checkpoint LSN=42");
     pf_write_file(dirty, "x", 1, false);
@@ -319,6 +319,7 @@ static int client(int argc, char **argv)
     read_stdin(&sql);
     if (strstr(pf_buf_str(&sql), "BOOM")) {
         puts("--------------\nBOOM\n--------------\n\nERROR 1064 (42000) at line 1: You have an error in your SQL syntax");
+        pf_buf_free(&sql);
         return 1;
     }
     if (has(argc, argv, "--xml")) {

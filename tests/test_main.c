@@ -74,8 +74,9 @@ const char *test_dir(void)
         pf_dirname(path, base, sizeof base);
     }
     pf_random_hex(tag, sizeof tag, 4);
-    /* The odd characters are on purpose: user names look like this. */
-    if (!pf_fmt(path, sizeof path, "%s/tmp %s \xC3\xBC\xC4\x9F", base, tag) || !pf_mkdirs(path) ||
+    /* The odd characters are on purpose: user names look like this. The last
+     * one is in no character set of Windows, whatever its language. */
+    if (!pf_fmt(path, sizeof path, "%s/tmp %s \xC3\xBC\xC4\x9F\xE2\xB4\xB0", base, tag) || !pf_mkdirs(path) ||
         !pf_realpath(path, g_dir, sizeof g_dir)) {
         printf("cannot create a test folder in %s\n", base);
         exit(2);

@@ -807,7 +807,8 @@ static void logs(void)
     CHECK_INT(b.len > 0 && strchr(b.data, '\n') == b.data + b.len - 1, 1); /* one event, one line */
     pf_tail *t = pf_tail_create();
     pf_tail_add(t, other, "java-shop");
-    CHECK(pf_write_file(other, "INFO up\nException in thread \"main\" java.lang.Error\n\tat Main.main\nhalf", 71, false));
+    static const char java[] = "INFO up\nException in thread \"main\" java.lang.Error\n\tat Main.main\nhalf";
+    CHECK(pf_write_file(other, java, sizeof java - 1, false));
     pf_tail_poll(t);
     b.len = 0;
     pf_log_query(0, PF_WARN, "java", 0, &b);

@@ -29,6 +29,18 @@ struct pf_php {
     bool running;
 };
 
+/* On Windows PHP gets its arguments in the character set of the system
+ * language, and a folder with other letters never arrives: PHP would run without
+ * any settings. So it starts in the folder of php.ini and is told the name only.
+ * A relative extension_dir still works, it counts from the program. */
+static void use_ini(pf_cmd *cmd, const char *program, const char *ini)
+{
+    pf_dirname(ini[0] ? ini : program, cmd->cwd, sizeof cmd->cwd);
+    if (!ini[0]) return;
+    pf_cmd_arg(cmd, "-c");
+    pf_cmd_arg(cmd, pf_basename(ini));
+}
+
 /* ---- worker processes ------------------------------------------------------------- */
 static bool prepare(void *ctx, pf_cmd *cmd, char *err, size_t err_len)
 {
@@ -44,15 +56,11 @@ static bool prepare(void *ctx, pf_cmd *cmd, char *err, size_t err_len)
     w->served = 0;
     pf_mutex_unlock(&p->lock);
     pf_cmd_arg(cmd, p->o.program);
-    if (p->o.ini[0]) {
-        pf_cmd_arg(cmd, "-c");
-        pf_cmd_arg(cmd, p->o.ini);
-    }
+    use_ini(cmd, p->o.program, p->o.ini);
     pf_cmd_arg(cmd, "-b");
     pf_cmd_argf(cmd, "127.0.0.1:%u", (unsigned)port);
     pf_cmd_envf(cmd, "PHP_FCGI_MAX_REQUESTS=%d", p->o.max_requests);
     pf_cmd_envf(cmd, "FCGI_WEB_SERVER_ADDRS=127.0.0.1");
-    pf_dirname(p->o.program, cmd->cwd, sizeof cmd->cwd);
     return true;
 }
 
@@ -404,9 +412,15 @@ void pf_php_handle(pf_php *p, pf_conn *c, const pf_request *req, const pf_script
         return;
     }
     if (p->o.cgi_mode) {
-        const char *const args[] = {"-c", p->o.ini, NULL};
-        if (!p->o.program[0]) pf_resp_error(c, 503, "PHP was not found. Set php_cgi in portforge.ini.");
-        else pf_cgi_handle(c, req, s, p->o.program, p->o.ini[0] ? args : NULL, p->o.tmp_dir, p->o.max_body, p->o.timeout_ms);
+        pf_cmd cmd = {0};
+        if (!p->o.program[0]) {
+            pf_resp_error(c, 503, "PHP was not found. Set php_cgi in portforge.ini.");
+            return;
+        }
+        pf_cmd_arg(&cmd, p->o.program);
+        use_ini(&cmd, p->o.program, p->o.ini);
+        pf_cgi_handle(c, req, s, &cmd, p->o.tmp_dir, p->o.max_body, p->o.timeout_ms);
+        pf_cmd_free(&cmd);
         return;
     }
     if (!p->o.fastcgi[0] && !p->o.program[0]) {
@@ -518,12 +532,10 @@ bool pf_php_check_ini(const char *program, const char *ini, pf_buf *problems)
     pf_run r;
     char err[256] = "";
     pf_cmd_arg(&cmd, program);
-    pf_cmd_arg(&cmd, "-c");
-    pf_cmd_arg(&cmd, ini);
+    use_ini(&cmd, program, ini);
     pf_cmd_arg(&cmd, "-d");
     pf_cmd_arg(&cmd, "display_startup_errors=1");
     pf_cmd_arg(&cmd, "-v");
-    pf_dirname(program, cmd.cwd, sizeof cmd.cwd); /* extension_dir is relative to it */
     b.max = 1 << 20;
     bool ok = pf_cmd_run(&cmd, PF_BAD_FILE, PF_BAD_FILE, &b, 15000, &r, err, sizeof err);
     if (!ok) pf_buf_puts(problems, err);

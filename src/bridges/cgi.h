@@ -4,6 +4,7 @@
 #define PF_CGI_H
 
 #include "core/server.h"
+#include "supervisor/service.h"
 
 typedef struct pf_script {
     const char *file;      /* absolute path of the script */
@@ -35,8 +36,9 @@ void pf_cgi_out_free(pf_cgi_out *o);
 /* Logs script error output line by line. */
 void pf_script_errors(const char *source, const char *where, const char *text, size_t len);
 
-/* Runs one process for this request. */
-void pf_cgi_handle(pf_conn *c, const pf_request *req, const pf_script *s, const char *program,
-                   const char *const *args, const char *tmp_dir, int64_t max_body, int timeout_ms);
+/* Runs one process for this request. cmd has the program, its arguments and
+ * its folder; the CGI variables are added here. */
+void pf_cgi_handle(pf_conn *c, const pf_request *req, const pf_script *s, pf_cmd *cmd,
+                   const char *tmp_dir, int64_t max_body, int timeout_ms);
 
 #endif

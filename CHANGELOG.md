@@ -9,6 +9,24 @@ Turkish part with the same entries; the release notes are generated from them
 Önemli değişiklikler burada listelenir. Her sürümün aynı maddeleri içeren
 İngilizce ve Türkçe bölümleri vardır; sürüm notları bunlardan üretilir.
 
+## [1.0.2] - 2026-12-25
+
+### English
+
+#### Fixed
+
+- Windows: PHP also finds its settings when the folder of PortForge contains
+  letters outside the system's character set, such as a Cyrillic user name on an
+  English Windows. Until now it ran without php.ini and without extensions.
+
+### Türkçe
+
+#### Düzeltildi
+
+- Windows: PortForge'un klasör adında sistemin karakter kümesinde olmayan harfler
+  varsa (örneğin İngilizce Windows'ta Türkçe "ğ" ya da Kiril harfli bir kullanıcı
+  adı) PHP ayarlarını yine bulur. Eskiden php.ini ve eklentiler olmadan çalışıyordu.
+
 ## [1.0.1] - 2026-12-25
 
 ### English
@@ -133,5 +151,6 @@ Turkish part with the same entries; the release notes are generated from them
 - Katı istek çözümleme, yol denetimi ve sınırlar; istek kaçakçılığına, başlık
   enjeksiyonuna, dizin dışına çıkmaya ve yavaş istemcilere karşı korur.
 
+[1.0.2]: ../../releases/tag/v1.0.2
 [1.0.1]: ../../releases/tag/v1.0.1
 [1.0.0]: ../../releases/tag/v1.0.0

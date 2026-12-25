@@ -175,10 +175,9 @@ static void put_env(void *ctx, const char *name, const char *value)
     if (cmd->envc + 2 < (int)PF_COUNT(cmd->env)) pf_cmd_envf(cmd, "%s=%s", name, value);
 }
 
-void pf_cgi_handle(pf_conn *c, const pf_request *req, const pf_script *s, const char *program,
-                   const char *const *args, const char *tmp_dir, int64_t max_body, int timeout_ms)
+void pf_cgi_handle(pf_conn *c, const pf_request *req, const pf_script *s, pf_cmd *cmd,
+                   const char *tmp_dir, int64_t max_body, int timeout_ms)
 {
-    pf_cmd cmd = {0};
     pf_proc_spec spec;
     pf_proc p;
     pf_cgi_out out;
@@ -206,16 +205,13 @@ void pf_cgi_handle(pf_conn *c, const pf_request *req, const pf_script *s, const 
         }
         pf_file_seek(in, 0);
     }
-    pf_cmd_arg(&cmd, program);
-    for (size_t i = 0; args && args[i]; i++) pf_cmd_arg(&cmd, args[i]);
-    pf_cgi_vars(c, req, s, body, put_env, &cmd);
-    pf_dirname(s->file, cmd.cwd, sizeof cmd.cwd);
+    pf_cgi_vars(c, req, s, body, put_env, cmd);
     pf_proc_spec_init(&spec);
-    spec.argv = (const char *const *)cmd.argv;
-    spec.env = (const char *const *)cmd.env;
+    spec.argv = (const char *const *)cmd->argv;
+    spec.env = (const char *const *)cmd->env;
     spec.clean_env = true; /* scripts have no business with our environment */
-    spec.cwd = cmd.cwd;
-    bool ok = !cmd.failed && err_file != PF_BAD_FILE && pf_pipe(&rd, &wr);
+    spec.cwd = cmd->cwd; /* php-cgi itself changes to the folder of the script */
+    bool ok = !cmd->failed && err_file != PF_BAD_FILE && pf_pipe(&rd, &wr);
     if (ok) {
         spec.in = in;
         spec.out = wr;
@@ -224,7 +220,6 @@ void pf_cgi_handle(pf_conn *c, const pf_request *req, const pf_script *s, const 
     }
     pf_file_close(wr);
     pf_file_close(in);
-    pf_cmd_free(&cmd);
     if (!ok) {
         pf_log(PF_ERROR, "cgi", "%s", err[0] ? err : "cannot start the script");
         pf_file_close(rd);
