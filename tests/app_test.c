@@ -161,6 +161,13 @@ static void stop(void)
     reply_free(&g_r);
 }
 
+/* Says why something was refused. */
+#define CHECK_DONE(call)                                                                                               \
+    do {                                                                                                               \
+        int st_ = (call);                                                                                              \
+        if (st_ != 200) test_fail(__FILE__, __LINE__, "%s is %d: %.300s", #call, st_, value("error"));                 \
+    } while (0)
+
 /* Polls until the value is as wanted. */
 static bool settles(const char *path, const char *key, const char *want, int timeout_ms)
 {
@@ -276,7 +283,7 @@ static void panel_security(void)
     CHECK_INT(api_get("/api/service"), 405);
 
     static const char body[] = "{\"name\":\"php\",\"action\":\"start\"}";
-    CHECK_INT(api_post("/api/service", body), 200);
+    CHECK_DONE(api_post("/api/service", body));
     pf_fmt(h, sizeof h, "Cookie: %s\r\nContent-Type: application/json\r\n", g_cookie);
     CHECK_INT(call("POST", "/api/service", h, body), 403); /* no CSRF token */
     pf_fmt(h, sizeof h, "Cookie: %s\r\nX-CSRF-Token: %064d\r\nContent-Type: application/json\r\n", g_cookie, 0);
@@ -303,7 +310,7 @@ static void panel_security(void)
     CHECK_STR(reply_header(&g_r, "X-Frame-Options"), "DENY");
     CHECK_INT(call("GET", "/../config/portforge.ini", NULL, NULL), 404);
 
-    CHECK_INT(api_post("/api/logout", "{}"), 200);
+    CHECK_DONE(api_post("/api/logout", "{}"));
     CHECK_INT(api_get("/api/status"), 401);
     stop();
 }
@@ -315,7 +322,7 @@ static void password(void)
     prepare("https = off\n", "");
     if (!start()) return;
     CHECK_INT(api_post("/api/password", "{\"password\":\"short\"}"), 422);
-    CHECK_INT(api_post("/api/password", right), 200);
+    CHECK_DONE(api_post("/api/password", right));
     for (int i = 0; i < 200 && call("GET", "/api/session", NULL, NULL) != 200; i++) pf_sleep_ms(50);
     for (int i = 0; i < 200 && api_get("/api/status") != 401; i++) pf_sleep_ms(50); /* old sessions are gone */
     CHECK_INT(call("GET", "/api/session", NULL, NULL), 200);
@@ -346,7 +353,7 @@ static void sites(void)
     put("sites/shop/config.inc", "<?php secret");
     if (!start()) return;
     CHECK_INT(web_get(g_http, "shop.test", "/", &g_r), 421);
-    CHECK_INT(api_post("/api/sites", "{\"name\":\"shop\",\"domains\":\"shop.test, *.shop.test\",\"root\":\"sites/shop\",\"runtime\":\"static\"}"), 200);
+    CHECK_DONE(api_post("/api/sites", "{\"name\":\"shop\",\"domains\":\"shop.test, *.shop.test\",\"root\":\"sites/shop\",\"runtime\":\"static\"}"));
     CHECK_INT(web_get(g_http, "shop.test", "/", &g_r), 200);
     CHECK_STR(pf_buf_str(&g_r.body), "the shop");
     CHECK_INT(web_get(g_http, "www.SHOP.test:1", "/", &g_r), 200);
@@ -356,16 +363,16 @@ static void sites(void)
     CHECK_HAS(value("error"), "already used by site");
     CHECK_INT(api_post("/api/sites", "{\"name\":\"Bad/Name\",\"domains\":\"a.test\",\"root\":\"x\"}"), 422);
     CHECK_INT(api_post("/api/sites", "{\"name\":\"two\",\"domains\":\"two.test\\nmode = network\",\"root\":\"x\"}"), 422);
-    CHECK_INT(api_post("/api/sites", "{\"name\":\"store\",\"original\":\"shop\",\"domains\":\"store.test\",\"root\":\"sites/shop\",\"runtime\":\"static\"}"), 200);
+    CHECK_DONE(api_post("/api/sites", "{\"name\":\"store\",\"original\":\"shop\",\"domains\":\"store.test\",\"root\":\"sites/shop\",\"runtime\":\"static\"}"));
     CHECK_INT(web_get(g_http, "shop.test", "/", &g_r), 421);
     CHECK_INT(web_get(g_http, "store.test", "/", &g_r), 200);
-    CHECK_INT(api_post("/api/sites", "{\"name\":\"fresh\",\"domains\":\"fresh.test\",\"root\":\"sites/fresh\",\"runtime\":\"static\",\"create\":true}"), 200);
+    CHECK_DONE(api_post("/api/sites", "{\"name\":\"fresh\",\"domains\":\"fresh.test\",\"root\":\"sites/fresh\",\"runtime\":\"static\",\"create\":true}"));
     CHECK_INT(web_get(g_http, "fresh.test", "/", &g_r), 200);
-    CHECK_INT(api_post("/api/hosts", "{}"), 200);
+    CHECK_DONE(api_post("/api/hosts", "{}"));
     CHECK_STR(value("ok"), "true");
     CHECK_HAS(get(in_home("hosts-for-tests")), "127.0.0.1 store.test");
     CHECK_HAS(get(in_home("hosts-for-tests")), "127.0.0.1 localhost\n");
-    CHECK_INT(api_post("/api/sites/delete", "{\"name\":\"store\"}"), 200);
+    CHECK_DONE(api_post("/api/sites/delete", "{\"name\":\"store\"}"));
     CHECK_INT(web_get(g_http, "store.test", "/", &g_r), 421);
     CHECK(pf_exists(in_home("sites/shop/index.html"))); /* the files stay */
     CHECK_INT(web_get(g_http, "127.0.0.1", "/info.txt", &g_r), 404);
@@ -378,7 +385,7 @@ static void config_rollback(void)
     char version[64], msg[512];
     prepare("https = off\n", "");
     if (!start()) return;
-    CHECK_INT(api_post("/api/settings", "{\"values\":{\"server.workers\":\"12\"}}"), 200);
+    CHECK_DONE(api_post("/api/settings", "{\"values\":{\"server.workers\":\"12\"}}"));
     CHECK_HAS(get(in_home("config/portforge.ini")), "workers = 12");
     CHECK_INT(api_post("/api/settings", "{\"values\":{\"server.workers\":\"many\"}}"), 422);
     CHECK_INT(api_post("/api/settings", "{\"values\":{\"admin.password_hash\":\"x\"}}"), 422);
@@ -388,7 +395,7 @@ static void config_rollback(void)
     CHECK(version[0] == '2');
     CHECK_INT(api_post("/api/config", "{\"file\":\"portforge\",\"text\":\"[server\"}"), 422);
     pf_fmt(msg, sizeof msg, "{\"file\":\"portforge\",\"version\":\"%s\"}", version);
-    CHECK_INT(api_post("/api/config", msg), 200);
+    CHECK_DONE(api_post("/api/config", msg));
     CHECK(!strstr(get(in_home("config/portforge.ini")), "workers = 12"));
     CHECK_INT(api_post("/api/config", "{\"file\":\"portforge\",\"version\":\"../../x\"}"), 404);
     CHECK_INT(api_post("/api/config", "{\"file\":\"other\",\"text\":\"\"}"), 404);
@@ -405,7 +412,7 @@ static void config_rollback(void)
     /* PHP checks its own file. */
     CHECK_INT(api_post("/api/config", "{\"file\":\"php\",\"text\":\"bogus[\"}"), 422);
     CHECK_HAS(value("error"), "syntax error");
-    CHECK_INT(api_post("/api/config", "{\"file\":\"php\",\"text\":\"memory_limit = 1G\"}"), 200);
+    CHECK_DONE(api_post("/api/config", "{\"file\":\"php\",\"text\":\"memory_limit = 1G\"}"));
     CHECK_STR(get(in_home("config/php.ini")), "memory_limit = 1G");
     stop();
 
@@ -416,6 +423,50 @@ static void config_rollback(void)
     CHECK_INT(api_get("/api/sites"), 200);
     CHECK(value("problems")[0] != 0);
     stop();
+}
+
+static pf_atomic g_started, g_all_started;
+static void start_programs(void *arg)
+{
+    const char *argv[] = {PF_TEST_CORE, "version", NULL};
+    pf_proc_spec spec;
+    pf_proc_spec_init(&spec);
+    spec.argv = argv;
+    (void)arg;
+    for (int i = 0; i < 60; i++) {
+        pf_proc p;
+        char err[256];
+        if (!pf_proc_spawn(&spec, &p, err, sizeof err)) continue;
+        if (pf_proc_wait(&p, 20000)) pf_atomic_add(&g_started, 1);
+        pf_proc_close(&p);
+    }
+    pf_atomic_set(&g_all_started, 1);
+}
+
+/* A setting that restarts the web server closes its port and opens it again.
+ * A program that starts just then holds a copy of the port for a moment. */
+static void port_again(void)
+{
+    uint16_t port = pf_port_any();
+    int opened = 0, refused = 0;
+    pf_thread t;
+    pf_atomic_set(&g_started, 0);
+    pf_atomic_set(&g_all_started, 0);
+    if (!pf_thread_start(&t, start_programs, NULL)) {
+        CHECK(!"a thread");
+        return;
+    }
+    while (!pf_atomic_get(&g_all_started)) {
+        pf_sock s = pf_sock_listen("127.0.0.1", port, 8, NULL);
+        if (s == PF_BAD_SOCK) refused++;
+        else opened++;
+        pf_sleep_ms(1);
+        if (s != PF_BAD_SOCK) pf_sock_close(s);
+    }
+    pf_thread_join(t);
+    CHECK_INT(pf_atomic_get(&g_started), 60);
+    CHECK(opened > 0);
+    CHECK_INT(refused, 0);
 }
 
 static void port_conflict(void)
@@ -433,7 +484,7 @@ static void port_conflict(void)
         char pid[32];
         pf_fmt(pid, sizeof pid, "%lld", (long long)pf_self_pid());
         CHECK_STR(value("0.ownerPid"), pid);
-        CHECK_INT(api_post("/api/ports", "{\"setting\":\"server.http_port\"}"), 200);
+        CHECK_DONE(api_post("/api/ports", "{\"setting\":\"server.http_port\"}"));
         int64_t port = 0;
         CHECK(pf_parse_i64(value("port"), 1, 65535, &port) && port != g_http);
         g_http = (uint16_t)port;
@@ -543,10 +594,10 @@ static void php_requests(void)
     CHECK_HAS(pf_buf_str(&g_r.body), "\nSCRIPT_NAME=/index.php\n");
     CHECK_INT(page("front.test", "/style.css"), 200);
     CHECK_STR(pf_buf_str(&g_r.body), "body{}");
-    CHECK_INT(api_post("/api/service", "{\"name\":\"php\",\"action\":\"stop\"}"), 200);
+    CHECK_DONE(api_post("/api/service", "{\"name\":\"php\",\"action\":\"stop\"}"));
     CHECK_INT(web_get(g_http, "localhost", "/page.php", &g_r), 503);
     CHECK_INT(web_get(g_http, "front.test", "/style.css", &g_r), 200);
-    CHECK_INT(api_post("/api/service", "{\"name\":\"php\",\"action\":\"start\"}"), 200);
+    CHECK_DONE(api_post("/api/service", "{\"name\":\"php\",\"action\":\"start\"}"));
     CHECK_INT(page("localhost", "/page.php"), 200);
     stop();
 }
@@ -685,7 +736,7 @@ static void db_command(const char *action)
 {
     char msg[64];
     pf_fmt(msg, sizeof msg, "{\"name\":\"database\",\"action\":\"%s\"}", action);
-    CHECK_INT(api_post("/api/service", msg), 200);
+    CHECK_DONE(api_post("/api/service", msg));
 }
 
 static bool db_up(void) { return settles("/api/status", "database.state", "running", 30000); }
@@ -752,15 +803,15 @@ static void db_damaged_pages(void)
     CHECK(settles("/api/status", "database.state", "failed", 30000));
     CHECK_STR(value("database.corrupt"), "true");
     CHECK_HAS(value("database.findings"), "rescue mode");
-    CHECK_INT(api_post("/api/db/rescue", "{\"level\":1}"), 200);
+    CHECK_DONE(api_post("/api/db/rescue", "{\"level\":1}"));
     CHECK(db_up());
     CHECK_STR(value("database.rescue"), "1");
     CHECK_INT(api_post("/api/db/query", "{\"sql\":\"DELETE\",\"write\":true}"), 409); /* read-only */
-    CHECK_INT(api_post("/api/db/backup", "{}"), 200);
+    CHECK_DONE(api_post("/api/db/backup", "{}"));
     char msg[256];
     pf_fmt(msg, sizeof msg, "{\"name\":\"%s\"}", value("name"));
     CHECK_INT(api_post("/api/db/restore", msg), 409);
-    CHECK_INT(api_post("/api/db/rebuild", msg), 200);
+    CHECK_DONE(api_post("/api/db/rebuild", msg));
     CHECK(db_up());
     CHECK_STR(value("database.rescue"), "0");
     CHECK_STR(value("database.corrupt"), "false");
@@ -793,7 +844,7 @@ static void db_config(void)
     CHECK_INT(api_post("/api/config", "{\"file\":\"mysql\",\"text\":\"[mysqld]\\nbogus=1\\n\"}"), 422);
     CHECK_HAS(value("error"), "unknown variable");
     CHECK_INT(db_pid(), pid); /* refused before anything was restarted */
-    CHECK_INT(api_post("/api/config", "{\"file\":\"mysql\",\"text\":\"[mysqld]\\nmax_connections=50\\n\"}"), 200);
+    CHECK_DONE(api_post("/api/config", "{\"file\":\"mysql\",\"text\":\"[mysqld]\\nmax_connections=50\\n\"}"));
     CHECK(db_pid() != pid && db_pid() != 0);
     CHECK_HAS(get(in_home("config/my.ini")), "max_connections=50");
     /* Passes the check but does not start: the old file comes back by itself. */
@@ -819,7 +870,7 @@ static void db_backups(void)
     CHECK_INT(api_post("/api/db/backup", "{}"), 409); /* not running */
     db_command("start");
     CHECK(db_up());
-    CHECK_INT(api_post("/api/db/backup", "{}"), 200);
+    CHECK_DONE(api_post("/api/db/backup", "{}"));
     pf_copy(name, sizeof name, value("name"));
     CHECK(pf_starts(name, "manual-"));
     pf_fmt(safety, sizeof safety, "backups/%s", name);
@@ -838,7 +889,7 @@ static void db_backups(void)
     CHECK_STR(value("backups.0.name"), name);
     CHECK_STR(value("backups.1.name"), "(missing)");
 
-    CHECK_INT(api_post("/api/db/restore", msg), 200);
+    CHECK_DONE(api_post("/api/db/restore", msg));
     CHECK_HAS(get(in_home("data/private/fake.restored")), "CREATE DATABASE shop");
     api_get("/api/db");
     CHECK_HAS(pf_buf_str(&g_r.body), "\"kind\":\"safety\"");
@@ -854,10 +905,10 @@ static void db_backups(void)
     CHECK_INT(api_post("/api/db/restore", "{\"name\":\"manual-20200101-000000-001.sql\"}"), 409);
     CHECK_INT(api_post("/api/db/restore", "{\"name\":\"../config/portforge.ini\"}"), 409);
     CHECK_INT(api_post("/api/db/backup/delete", "{\"name\":\"../config/portforge.ini\"}"), 404);
-    CHECK_INT(api_post("/api/db/backup/delete", msg), 200);
+    CHECK_DONE(api_post("/api/db/backup/delete", msg));
     CHECK(!pf_exists(in_home(safety)));
 
-    CHECK_INT(api_post("/api/db/query", "{\"sql\":\"SELECT '<a>' & 1\"}"), 200);
+    CHECK_DONE(api_post("/api/db/query", "{\"sql\":\"SELECT '<a>' & 1\"}"));
     CHECK_HAS(value("results.0.rows.0.0"), "SELECT '<a>' & 1");
     CHECK_INT(api_post("/api/db/query", "{\"sql\":\"BOOM\"}"), 409);
     CHECK_HAS(value("error"), "ERROR 1064");
@@ -1117,13 +1168,13 @@ static void real_database(void)
     CHECK_STR(value("results.0.rows.0.0"), "id");
     CHECK_STR(value("results.1.rows.1.0"), "2");
     CHECK_INT(api_get("/api/db/health"), 200);
-    CHECK_INT(api_post("/api/db/check", "{}"), 200);
-    CHECK_INT(api_post("/api/db/backup", "{}"), 200);
+    CHECK_DONE(api_post("/api/db/check", "{}"));
+    CHECK_DONE(api_post("/api/db/backup", "{}"));
     pf_copy(name, sizeof name, value("name"));
     CHECK_INT(query("DROP TABLE shop.items", true), 200);
     CHECK_INT(query("CREATE DATABASE later", true), 200);
     pf_fmt(msg, sizeof msg, "{\"name\":\"%s\"}", name);
-    CHECK_INT(api_post("/api/db/restore", msg), 200);
+    CHECK_DONE(api_post("/api/db/restore", msg));
     CHECK_INT(query("SELECT COUNT(*) FROM shop.items", false), 200);
     CHECK_STR(value("results.0.rows.0.0"), "2");
 
@@ -1143,13 +1194,13 @@ static void real_database(void)
     db_command("stop");
     CHECK(settles("/api/status", "database.state", "stopped", 60000));
     CHECK(!pf_exists(in_home("run/database.running")));
-    CHECK_INT(api_post("/api/db/rescue", "{\"level\":1}"), 200);
+    CHECK_DONE(api_post("/api/db/rescue", "{\"level\":1}"));
     CHECK(settles("/api/status", "database.state", "running", 60000));
     CHECK_INT(query("SELECT COUNT(*) FROM shop.items", false), 200);
     CHECK_INT(query("DELETE FROM shop.items", true), 409); /* rescue mode never writes */
-    CHECK_INT(api_post("/api/db/backup", "{}"), 200);
+    CHECK_DONE(api_post("/api/db/backup", "{}"));
     pf_fmt(msg, sizeof msg, "{\"name\":\"%s\"}", value("name"));
-    CHECK_INT(api_post("/api/db/rebuild", msg), 200);
+    CHECK_DONE(api_post("/api/db/rebuild", msg));
     CHECK_INT(query("SELECT COUNT(*) FROM shop.items", false), 200);
     CHECK_STR(value("results.0.rows.0.0"), "3");
     CHECK_INT(query("DELETE FROM shop.items", true), 200);
@@ -1175,6 +1226,7 @@ const pf_test pf_tests[] = {
     {"database: foreign files", db_foreign_files},
     {"database: configuration", db_config},
     {"database: backups", db_backups},
+    {"core: ports while programs start", port_again},
     {"core: killed and started again", core_crash},
     {"core: command line", command_line},
     {"core: Windows signs out", sign_out},

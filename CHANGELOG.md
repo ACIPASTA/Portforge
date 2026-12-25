@@ -20,6 +20,8 @@ Turkish part with the same entries; the release notes are generated from them
   English Windows. Until now it ran without php.ini and without extensions.
 - Requests that wait for a free PHP process are served in the order they came.
   On a busy site some were overtaken again and again and ended with error 503.
+- macOS and Linux: a new setting is no longer refused because the web server's own
+  port seemed to be in use. That could happen when a PHP process started just then.
 
 ### Türkçe
 
@@ -30,6 +32,8 @@ Turkish part with the same entries; the release notes are generated from them
   adı) PHP ayarlarını yine bulur. Eskiden php.ini ve eklentiler olmadan çalışıyordu.
 - Boş bir PHP süreci bekleyen istekler geliş sırasıyla yanıtlanır. Eskiden yoğun
   bir sitede bazıları sürekli geride kalıp 503 hatasıyla sonuçlanabiliyordu.
+- macOS ve Linux: yeni bir ayar, web sunucusunun kendi portu kullanımda göründüğü
+  için artık reddedilmez. O sırada bir PHP süreci başlıyorsa bu olabiliyordu.
 
 ## [1.0.1] - 2026-12-25
 

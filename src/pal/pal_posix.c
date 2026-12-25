@@ -36,10 +36,17 @@
 extern char **environ;
 
 /* ---- descriptors and fork() -------------------------------------------- */
-/* A new process holds a copy of every descriptor until it runs its program.
- * The lock is held for that long, so whoever opens a port can be sure that no
- * copy of a listener closed a moment ago still occupies it. */
+/* A new process holds a copy of every descriptor until it runs its program,
+ * also of a listener that the core closes in the meantime. The lock is held
+ * for that long, so that nobody opens a port again too early.
+ *
+ * That leaves a moment at the end. The system closes the copies one by one,
+ * macOS from the highest number down, and the pipe that reports the start goes
+ * before the older listeners. So right after a start "in use" may still mean
+ * such a copy, and pf_sock_listen() asks again until LETTING_GO_MS are over. */
+enum { LETTING_GO_MS = 1000, ASK_AGAIN_MS = 5 };
 static pthread_mutex_t g_spawning = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_spawned_ms = -LETTING_GO_MS; /* guarded by g_spawning */
 
 #ifdef __linux__
 /* The system sets close-on-exec in the same step as it opens something. */
@@ -270,20 +277,27 @@ pf_sock pf_sock_listen(const char *ip, uint16_t port, int backlog, pf_neterr *er
         set_err(err, PF_NET_BAD_ADDR);
         return PF_BAD_SOCK;
     }
-    int s = new_socket(ai->ai_family, SOCK_STREAM);
-    if (s >= 0) {
+    int s;
+    for (int tries = 1;; tries++) {
+        s = new_socket(ai->ai_family, SOCK_STREAM);
+        if (s < 0) {
+            set_err(err, PF_NET_OTHER);
+            break;
+        }
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
         if (ai->ai_family == AF_INET6) setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof on);
         pthread_mutex_lock(&g_spawning);
         int e = bind(s, ai->ai_addr, ai->ai_addrlen) != 0 || listen(s, backlog) != 0 ? errno : 0;
+        bool again = e == EADDRINUSE && tries < LETTING_GO_MS / ASK_AGAIN_MS && pf_now_ms() - g_spawned_ms < LETTING_GO_MS;
         pthread_mutex_unlock(&g_spawning);
-        if (e != 0) {
+        if (e == 0) break;
+        close(s); /* bind() may have worked and listen() not: the next try needs a new one */
+        s = -1;
+        if (!again) {
             set_err(err, map_neterr(e));
-            close(s);
-            s = -1;
+            break;
         }
-    } else {
-        set_err(err, PF_NET_OTHER);
+        pf_sleep_ms(ASK_AGAIN_MS);
     }
     freeaddrinfo(ai);
     return s;
@@ -1088,6 +1102,7 @@ bool pf_proc_spawn(const pf_proc_spec *spec, pf_proc *out, char *err, size_t err
     if (err_len) err[0] = 0;
     pthread_mutex_lock(&g_spawning);
     bool ok = spawn(spec, out, err, err_len);
+    g_spawned_ms = pf_now_ms();
     pthread_mutex_unlock(&g_spawning);
     return ok;
 }
